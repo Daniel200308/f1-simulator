@@ -25,6 +25,8 @@ npm run dev
 
 브라우저에서 [http://127.0.0.1:3000](http://127.0.0.1:3000)을 엽니다.
 
+현재 공개 배포는 [Project Pitwall](https://temporary-fast-fluorine-e0qvfw6.vercel.app)에서 확인할 수 있습니다.
+
 프로덕션 빌드는 다음과 같이 확인할 수 있습니다.
 
 ```bash
