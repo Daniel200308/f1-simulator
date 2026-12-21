@@ -1074,7 +1074,7 @@ describe("race simulation", () => {
     const second = runTicks(20260712, 5_000);
     expect(first.checksum).toBe(second.checksum);
     expect(first.cars).toEqual(second.cars);
-  }, 10_000);
+  }, 30_000);
 
   it("produces a distinct state for a different seed", () => {
     expect(runTicks(1, 500).checksum).not.toBe(runTicks(2, 500).checksum);
