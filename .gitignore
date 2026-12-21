@@ -1,5 +1,9 @@
 .next/
+.vercel/
+next-env.d.ts
 .playwright-mcp/
+playwright-report/
+test-results/
 node_modules/
 coverage/
 *.log

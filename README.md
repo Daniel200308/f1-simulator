@@ -12,14 +12,14 @@ Project Pitwall은 실버스톤·몬자·스즈카를 순회하는 3라운드 �
 
 ### 요구 환경
 
-- Node.js 20 이상 권장
-- npm
+- Node.js 22.x
+- npm 10.x
 - 최신 Chrome, Edge 또는 Safari
 
 ### 실행
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -33,6 +33,21 @@ npm run dev
 npm run build
 npm run start
 ```
+
+## Codex Cloud에서 시작
+
+GitHub 저장소 [`Daniel200308/f1-simulator`](https://github.com/Daniel200308/f1-simulator)의 기본 브랜치 `main`을 선택합니다. 별도 환경 변수나 외부 서비스는 필요하지 않습니다.
+
+환경 준비와 실행 값은 다음과 같습니다.
+
+```text
+Install script: npm ci
+Start command: npm run dev:cloud
+Application URL: http://127.0.0.1:3000
+Verification: npm run verify
+```
+
+Codex는 저장소 루트의 [`AGENTS.md`](./AGENTS.md)에서 구조, 불변 조건과 검증 규칙을 자동으로 읽을 수 있습니다.
 
 ## 현재 게임 진행 흐름
 

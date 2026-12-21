@@ -1,6 +1,6 @@
 # Project Pitwall 진행 현황
 
-> 기준일: 2026-08-13 (Asia/Seoul)
+> 기준일: 2026-12-22 (Asia/Seoul)
 > 기준 저장소: `Daniel200308/f1-simulator`
 > 기준 작업 브랜치: `codex/race-weekend`
 > 문서 목적: 현재 구현 범위와 완료 상태, 이번 변경분, 검증 결과, 브랜치 상태와 다음 작업을 한 곳에서 추적
@@ -147,52 +147,37 @@ Project Pitwall은 **Silverstone·Monza·Suzuka 3라운드를 저장·복원하�
 
 ## 4. 검증 결과
 
-2026-08-01 현재 작업 트리에서 다음 명령을 실행했습니다.
+2026-12-22 현재 작업 트리에서 다음 명령과 브라우저 흐름을 실행했습니다.
 
 | 검증 | 결과 | 비고 |
 | --- | --- | --- |
 | `git diff --check` | 통과 | 공백·패치 오류 없음 |
 | `npm run typecheck` | 통과 | TypeScript 오류 없음 |
-| `npm run lint` | 통과 | 오류 0개, 기존 경고 2개 |
-| `npm test -- --reporter=dot` | 통과 | 52개 파일, 428개 테스트 통과; 1개 파일·1개 테스트 스킵 |
-| 브라우저/화면 QA | 통과 기록 보유 | `qa/` 아래 세션별 결과·스크린샷 보관 |
-
-현재 린트 경고:
-
-- `qa/qualifying-responsive-audit.mjs:36`: `label` 미사용
-- `src/simulation/engine.ts:2904`: `reserved` 값 미사용
-
-두 항목은 테스트 실패나 빌드 실패를 일으키지 않지만, 다음 정리 작업에서 제거하거나 실제 검증 로직에 연결하는 것이 좋습니다.
+| `npm run lint` | 통과 | 오류·경고 없음 |
+| `npm test -- --run` | 통과 | 56개 파일, 493개 테스트 통과; 1개 파일·1개 테스트 스킵 |
+| `npm run build` | 통과 | Next.js 16 프로덕션 정적 페이지 생성 완료 |
+| `npm ci` | 통과 | 잠금 파일만으로 깨끗한 Cloud 설치 재현 |
+| `npm audit` | 통과 | 런타임·개발 의존성 취약점 0건 |
+| `npm run dev:cloud` | 통과 | `0.0.0.0:3000`에서 시작, 루트 HTTP 200 |
+| 브라우저 핵심 흐름 | 통과 | 팀 선택 → Weekend Hub → FP1 → 22대 분류표·드라이버 리포트 생성 |
+| 브라우저 콘솔 | 통과 | 핵심 흐름 중 오류·경고 없음 |
+| 공개 배포 | 통과 | `temporary-fast-fluorine-e0qvfw6.vercel.app` HTTP 200 |
 
 ## 5. 브랜치별 Git 감사
 
-점검 기준은 로컬 브랜치와 `origin`의 upstream 비교입니다.
+2026-12-22 클라우드 개발 준비 시점의 기준입니다. `main`은 Codex Cloud가 기본으로 불러올 최신 통합 브랜치이며, `codex/race-weekend`는 같은 통합 상태를 추적하는 작업 브랜치입니다.
 
-| 브랜치 | 최신 커밋 | 원격 상태 | 역할 |
-| --- | --- | --- | --- |
-| `main` | `444c4dc` | 동기화 | 기본 기준선 |
-| `develop` | `444c4dc` | 동기화 | 개발 기준선 |
-| `codex/next-development` | `444c4dc` | 동기화 | 초기 개발 기준선 |
-| `codex/race-weekend` | 최신 커밋 | 동기화 | 이번 변경의 주 브랜치 |
-| `codex/thermal-management-gameplay` | `98638b3` | 동기화 | 현재 시스템 문서화 |
-| `codex/product-design-telemetry-ui` | `693bf9a` | 동기화 | 라이브 텔레메트리 UI |
-| `codex/live-strategy-driver-controls` | `e533b54` | 동기화 | 전략·4휠 텔레메트리 |
-| `codex/race-control-procedures` | `9869cc3` | 동기화 | Race Control·패널티 |
-| `codex/spatial-weather-surface` | `2ac7fb2` | 동기화 | 공간 날씨·타이어 교차점 |
-| `codex/command-infographics` | `4694d0f` | 동기화 | 드라이버 커맨드 인포그래픽 |
-| `codex/ai-strategy-model` | `ba0125c` | 동기화 | AI 전략 모델 시작점 |
-| `codex/broadcast-responsive-ui` | `9f3da91` | 동기화 | 브로드캐스트 HUD·반응형 |
-| `codex/tyre-pit-inventory` | `61a773b` | 동기화 | 타이어 재고·가변 피트 |
-| `codex/ui-leaderboard-controls` | `9c43475` | 동기화 | 리더보드·드라이버 제어 |
-| `codex/battle-energy` | `8543f8b` | 동기화 | 전투·에너지 시스템 |
-| `codex/f1-2026/tyre` | `444c4dc` | upstream 없음 | 로컬 전용 기준선, 미푸시 커밋 없음 |
+| 브랜치 | 원격 상태 | 역할 |
+| --- | --- | --- |
+| `main` | 최신 통합 상태로 푸시 | GitHub·Codex Cloud 기본 브랜치 |
+| `codex/race-weekend` | 최신 통합 상태로 푸시 | 후속 개발 작업 브랜치 |
+| 기존 기능 브랜치 | 원격 보존 | 기능 개발 이력과 비교 기준 |
 
 감사 결과:
 
-- 현재 작업 브랜치 외에는 미커밋 변경을 확인할 수 있는 별도 worktree가 없으므로, 브랜치별 미커밋 상태는 현재 checkout 기준으로 점검했습니다.
-- upstream이 연결된 모든 브랜치는 로컬 커밋과 `origin`이 일치했습니다.
-- `codex/f1-2026/tyre`는 upstream이 없지만 `main`과 같은 커밋이며, 추가 로컬 커밋은 없습니다.
-- 기능 브랜치들은 원격에 존재하지만 모두 `main`에 자동 병합된 것은 아닙니다. 이번 작업은 현재 checkout인 `codex/race-weekend`에 커밋·푸시했습니다.
+- 원격 `main`의 README 변경을 `codex/race-weekend`에 병합하고 현재 공개 링크 상태로 충돌을 해결했습니다.
+- 루트 `AGENTS.md`, Node 22 고정, Cloud 실행 명령, 통합 검증 명령과 GitHub Actions CI를 추가했습니다.
+- Codex Cloud에서는 `main`을 선택하고 `npm ci` 후 `npm run dev:cloud`로 바로 시작할 수 있습니다.
 
 ## 6. 이번 로드맵에서 새로 완료한 범위
 
