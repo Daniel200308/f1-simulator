@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import { ArrowDown, ArrowUp, CircleAlert, X } from "lucide-react";
+import { ArrowDown, ArrowLeftRight, ArrowUp, CircleAlert, X } from "lucide-react";
 
 import { DRIVER_BY_ID, TEAM_BY_ID } from "@/fixtures/grid";
 import { TyreBadge } from "@/components/race/tyre-badge";
@@ -23,7 +23,9 @@ export function TimingTower() {
   const timingGapRevision = useRaceStore((state) => state.timingGapRevision);
   const cars = useMemo(() => snapshot ? [...snapshot.cars].sort((a, b) => a.racePosition - b.racePosition) : [], [snapshot]);
   const currentLap = cars[0]?.currentLap ?? 1;
-  const totalLaps = circuitById(snapshot?.circuitId).totalLaps;
+  const { totalLaps, lengthMeters } = circuitById(snapshot?.circuitId);
+  const progress = Math.min(1, Math.max(0, (cars[0]?.totalDistance ?? 0) / (totalLaps * lengthMeters)));
+  const [toLeader, setToLeader] = useState(false);
   const [sportingNoticeCarId, setSportingNoticeCarId] = useState<string | null>(null);
   const [positionChanges, setPositionChanges] = useState<Record<string, "UP" | "DOWN">>({});
   const previousRaceSeedRef = useRef<number | null>(null);
@@ -85,15 +87,18 @@ export function TimingTower() {
         * and a clock made the block tall and top-heavy for the little it said.
         */}
       <header className="timing-masthead">
-        <span className="timing-masthead__label">LEADER BOARD</span>
+        <span className="timing-masthead__label">Live timing</span>
         <span className="timing-masthead__lap">
           <small>LAP</small>
           <strong>{currentLap}</strong>
           <em>/ {totalLaps}</em>
         </span>
-        <i aria-hidden="true" style={{ "--race-progress": `${Math.min(100, (currentLap / totalLaps) * 100)}%` } as CSSProperties} />
+        <i aria-hidden="true" style={{ "--race-progress": `${progress * 100}%` } as CSSProperties} />
       </header>
-      <div className="timing-head"><span title="Position">P</span><span title="Driver">DRIVER</span><span title="Tyre compound">TYRE</span><span title="Tyre life">LIFE</span><span title="Gap to the car ahead">GAP</span><span aria-hidden="true" /></div>
+      <div className="timing-head"><span title="Position">P</span><span title="Driver">DRIVER</span><span title="Tyre compound">TYRE</span><span title="Tyre life">LIFE</span><button type="button" className="gap-toggle" aria-label="Show gap to leader" aria-pressed={toLeader}
+        title={toLeader ? "Show interval to car ahead" : "Show gap to leader"} onClick={() => setToLeader(!toLeader)}>
+        {toLeader ? "LEAD" : "INT"} <ArrowLeftRight size={11} aria-hidden />
+      </button><span aria-hidden="true" /></div>
       {activeSportingNotice && <section aria-live="polite" className={`sporting-explainer ${noticePenalty ? "is-penalty" : "is-investigation"}`}>
         <header>
           <span>{noticePenalty ? "STEWARDS DECISION" : "INCIDENT REVIEW"}</span>
@@ -113,6 +118,8 @@ export function TimingTower() {
           const isRetired = car.incidentStatus === "RETIRED";
           const pendingPenalty = snapshot?.penalties.find((penalty) => penalty.carId === car.carId && penalty.status !== "EXPIRED");
           const investigation = snapshot?.investigations.find((candidate) => candidate.carId === car.carId && (candidate.status === "NOTED" || candidate.status === "UNDER_INVESTIGATION" || candidate.status === "DECISION_PENDING"));
+          const gap = toLeader ? timingGaps[car.carId]?.leader ?? car.gapToLeader
+            : timingGaps[car.carId]?.ahead ?? car.gapToCarAhead;
           const positionChange = positionChanges[car.carId];
           const positionChangeLabel = positionChange === "UP" ? "Gained position" : positionChange === "DOWN" ? "Lost position" : undefined;
           const warningTitle = pendingPenalty
@@ -146,8 +153,8 @@ export function TimingTower() {
               </span>
               <span className="timing-tyre"><TyreBadge compound={car.tyreCompound} size="small" title={`${car.tyreCompound} · ${car.tyreAgeLaps.toFixed(1)} laps`} /></span>
               <span className={`timing-tyre-life ${car.tyreLife < 30 ? "is-critical" : car.tyreLife < 50 ? "is-warning" : ""}`}>{Math.round(car.tyreLife)}%</span>
-              <span className={`timing-gap ${isRetired ? "is-out" : ""}`} title={isRetired ? car.retiredReason ?? "Retired" : car.racePosition === 1 ? "Race leader" : `Gap to car ahead: ${(timingGaps[car.carId]?.ahead ?? car.gapToCarAhead).toFixed(3)} seconds`}>
-                {isRetired ? "OUT" : gapLabel(car.racePosition, timingGaps[car.carId]?.ahead ?? car.gapToCarAhead)}
+              <span className={`timing-gap ${isRetired ? "is-out" : ""}`} title={isRetired ? car.retiredReason ?? "Retired" : car.racePosition === 1 ? "Race leader" : `Gap to ${toLeader ? "leader" : "car ahead"}: ${gap.toFixed(3)} seconds`}>
+                {isRetired ? "OUT" : gapLabel(car.racePosition, gap)}
               </span>
               {(pendingPenalty || investigation)
                 ? <button

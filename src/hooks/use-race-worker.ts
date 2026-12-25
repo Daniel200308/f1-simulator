@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 
+import { DEFAULT_SIMULATION_SPEED } from "@/domain/race";
 import type { CoolingMode, EnergyMode, PaceMode, RaceReliabilityInput, RaceSnapshot, SimulationSpeed, TeamOrderType, TyreCompound, TyreMode, WeekendTyreInventory, WeekendTyreUsage } from "@/domain/race";
 import { DEFAULT_PLAYER_TEAM_ID } from "@/fixtures/grid";
 import { DEFAULT_SEED } from "@/simulation/engine";
@@ -15,22 +16,36 @@ export function useRaceWorker() {
   useEffect(() => {
     const worker = new Worker(new URL("../workers/race.worker.ts", import.meta.url), { type: "module" });
     workerRef.current = worker;
-    worker.onmessage = (message: MessageEvent<WorkerEvent>) => {
-      if (message.data.type === "SNAPSHOT") {
-        useRaceStore.getState().setSnapshot(
-          message.data.snapshot,
-          message.data.speed,
-          message.data.paused,
-          message.data.autoPauseEnabled,
-          message.data.autoPauseReason,
-        );
-      } else {
-        useRaceStore.getState().setError(message.data.message);
+    // A slow display can fall behind the worker at high simulation rates.
+    // Render the latest running state once per paint, keeping pauses, finishes
+    // and background-tab recording independent of requestAnimationFrame.
+    let pending: Extract<WorkerEvent, { type: "SNAPSHOT" }> | null = null;
+    let frame: number | null = null;
+    function flush() {
+      frame = null;
+      if (!pending) return;
+      const { snapshot, speed, paused, autoPauseEnabled, autoPauseReason } = pending;
+      pending = null;
+      useRaceStore.getState().setSnapshot(snapshot, speed, paused, autoPauseEnabled, autoPauseReason);
+    }
+    worker.onmessage = ({ data }: MessageEvent<WorkerEvent>) => {
+      if (data.type === "ERROR") {
+        pending = null;
+        useRaceStore.getState().setError(data.message);
+        return;
+      }
+      pending = data;
+      if (data.paused || data.snapshot.status !== "RUNNING" || document.hidden) {
+        if (frame !== null) cancelAnimationFrame(frame);
+        flush();
+      } else if (frame === null) {
+        frame = requestAnimationFrame(flush);
       }
     };
     worker.onerror = (event) => useRaceStore.getState().setError(event.message || "Simulation worker crashed");
     worker.postMessage({ type: "INIT", seed: DEFAULT_SEED, playerTeamId: DEFAULT_PLAYER_TEAM_ID } satisfies WorkerCommand);
     return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
       worker.terminate();
       workerRef.current = null;
     };
@@ -53,7 +68,7 @@ export function useRaceWorker() {
     servePenalty: (carId: string) => send({ type: "SERVE_PENALTY", carId }),
     stayOut: (carId: string) => send({ type: "CANCEL_PIT", carId }),
     setStartingTyre: (carId: string, compound: TyreCompound, tyreSetId?: string) => send({ type: "SET_START_TYRE", carId, compound, tyreSetId }),
-    loadSnapshot: (snapshot: RaceSnapshot, speed: SimulationSpeed = 1, paused = true) => send({ type: "LOAD_SNAPSHOT", snapshot, speed, paused }),
+    loadSnapshot: (snapshot: RaceSnapshot, speed: SimulationSpeed = DEFAULT_SIMULATION_SPEED, paused = true) => send({ type: "LOAD_SNAPSHOT", snapshot, speed, paused }),
     reset: (seed = DEFAULT_SEED, gridOrder?: readonly string[], weekendTyreUsage?: WeekendTyreUsage, setupPerformanceByCar?: Readonly<Record<string, number>>, playerTeamId = DEFAULT_PLAYER_TEAM_ID, weekendTyreInventory?: WeekendTyreInventory, circuitId?: string, reliabilityByCar?: Readonly<Record<string, RaceReliabilityInput>>) => send({ type: "RESET", seed, circuitId, playerTeamId, gridOrder, weekendTyreUsage, weekendTyreInventory, setupPerformanceByCar, reliabilityByCar }),
   };
 }

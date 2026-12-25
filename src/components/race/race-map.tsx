@@ -10,7 +10,7 @@ import type { RaceCarState } from "@/domain/race";
 import { DEFAULT_PLAYER_TEAM_ID, DRIVER_BY_ID, DRIVERS, playerCarIdsFor, TEAM_BY_ID } from "@/fixtures/grid";
 import { RaceControlsPanel } from "@/components/race/race-controls-panel";
 import { TeamRadioOverlay } from "@/components/race/team-radio-overlay";
-import { createTrackViewport, distanceToCenterline, projectTrackPoint } from "@/components/race/track-viewport";
+import { createTrackViewport, distanceToCenterline, driverLabelOffsets, projectTrackPoint } from "@/components/race/track-viewport";
 import {
   PIT_BOX_ORDER,
   pitBoxRouteProgressForTeam,
@@ -124,7 +124,11 @@ function SectorRainfallBars({ rainfall }: { rainfall: SectorRainfallValues }) {
   );
 }
 
-function raceMapViewport(width: number, height: number, points: Parameters<typeof createTrackViewport>[0]) {
+function raceMapViewport(width: number, height: number, points: Parameters<typeof createTrackViewport>[0], host: HTMLElement) {
+  const rail = host.querySelector<HTMLElement>(".track-intelligence-rail:not(.qualifying-map-rail)");
+  if (rail && rail.offsetWidth === host.clientWidth) {
+    return createTrackViewport(points, width, height - rail.offsetHeight, 30);
+  }
   const intelligenceRailReserve = Math.min(360, Math.max(250, width * 0.34));
   const drawableWidth = Math.max(260, width - intelligenceRailReserve - 8);
   const padding = Math.max(20, Math.min(34, height * 0.1));
@@ -209,8 +213,8 @@ export function RaceMap({ startPhase, lightsOn, qualifyingState = null }: { star
       const PIXI = await import("pixi.js");
       if (destroyed || !host) return;
 
-      app = new PIXI.Application();
-      await app.init({
+      const pending = new PIXI.Application();
+      await pending.init({
         width: Math.max(320, host.clientWidth),
         height: Math.max(1, host.clientHeight),
         backgroundAlpha: 0,
@@ -222,10 +226,11 @@ export function RaceMap({ startPhase, lightsOn, qualifyingState = null }: { star
         resolution: Math.min(window.devicePixelRatio || 1, 1.5),
       });
       if (destroyed) {
-        app.destroy(true);
+        pending.destroy(true);
         return;
       }
 
+      app = pending;
       host.appendChild(app.canvas);
       host.dataset.overtakeDetectionDistance = circuit.overtakeZone.detectionDistance.toFixed(1);
       host.dataset.overtakeActivationDistance = circuit.overtakeZone.activationDistance.toFixed(1);
@@ -255,7 +260,7 @@ export function RaceMap({ startPhase, lightsOn, qualifyingState = null }: { star
       const aeroLabelLayer = new PIXI.Container();
       const cornerLayer = new PIXI.Container();
       trackLayer.addChild(trackBase, surfaceLayer, aeroLayer, pitLane, trackEdge, controlOverlay, overtakeLayer, startLine, cornerLayer, aeroLabelLayer);
-      let viewport = raceMapViewport(app.screen.width, app.screen.height, circuit.points);
+      let viewport = raceMapViewport(app.screen.width, app.screen.height, circuit.points, host);
       let projectedCenterline = circuit.points.map((point) => projectTrackPoint(point, viewport));
 
       const markers = new Map<string, MarkerParts>();
@@ -559,7 +564,7 @@ export function RaceMap({ startPhase, lightsOn, qualifyingState = null }: { star
         const width = Math.max(320, host.clientWidth);
         const height = Math.max(1, host.clientHeight);
         app.renderer.resize(width, height);
-        viewport = raceMapViewport(app.screen.width, app.screen.height, circuit.points);
+        viewport = raceMapViewport(app.screen.width, app.screen.height, circuit.points, host);
         projectedCenterline = circuit.points.map((point) => projectTrackPoint(point, viewport));
         drawTrack();
         lastControlKey = "";
@@ -757,14 +762,14 @@ export function RaceMap({ startPhase, lightsOn, qualifyingState = null }: { star
           }
           const snapshotAgeSeconds = Math.min(0.2, Math.max(0, (Date.now() - state.snapshotReceivedAt) / 1_000));
           const showDriverMarkers = shouldShowDriverMarkers(snapshot.status);
-          let visibleDriverCount = 0;
+          const visibleMarkers: MarkerParts[] = [];
           for (const car of snapshot.cars) {
             const marker = markers.get(car.carId);
             if (!marker) continue;
             const markerVisible = showDriverMarkers && car.incidentStatus !== "RETIRED";
             marker.container.visible = markerVisible;
             if (!markerVisible) continue;
-            visibleDriverCount += 1;
+            visibleMarkers.push(marker);
             const route: "TRACK" | "PIT" = car.pitStatus === "TRACK" ? "TRACK" : "PIT";
             /*
              * The track and pit routes use different coordinates, so the smoothed
@@ -817,9 +822,8 @@ export function RaceMap({ startPhase, lightsOn, qualifyingState = null }: { star
               }
             }
             marker.container.position.set(displayX, displayY);
-            marker.container.zIndex = 30 - car.racePosition;
             const selected = state.selectedCarId === car.carId;
-            marker.label.visible = true;
+            marker.container.zIndex = selected ? 100 : (marker.isPlayer ? 60 : 30) - car.racePosition;
             marker.label.tint = selected ? 0xf4f7f8 : 0xffffff;
             marker.ring.clear();
             const energyIndicator = energyMarkerStateFor(car);
@@ -858,7 +862,14 @@ export function RaceMap({ startPhase, lightsOn, qualifyingState = null }: { star
               }
             }
           }
-          if (hostRef.current) hostRef.current.dataset.visibleDriverCount = String(visibleDriverCount);
+          visibleMarkers.sort((a, b) => b.container.zIndex - a.container.zIndex);
+          const offsets = driverLabelOffsets(visibleMarkers.map(({ container }) => container.position), viewport.height);
+          visibleMarkers.forEach(({ label }, index) => {
+            const offset = offsets[index];
+            label.visible = offset !== null;
+            if (offset !== null) label.y = offset;
+          });
+          if (hostRef.current) hostRef.current.dataset.visibleDriverCount = String(visibleMarkers.length);
           for (const car of showDriverMarkers ? snapshot.cars : []) {
             if (car.incidentStatus === "RETIRED") continue;
             if (!car.battleCarId || (car.battleStatus !== "ATTACKING" && car.battleStatus !== "SIDE_BY_SIDE")) continue;

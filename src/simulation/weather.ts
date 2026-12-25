@@ -1,4 +1,5 @@
 import type {
+  CircuitDefinition,
   TrackSurfaceZone,
   WeatherCondition,
   WeatherForecastPoint,
@@ -246,6 +247,7 @@ function radarIntensityAt(seed: number, elapsedTime: number, x: number, y: numbe
   const combined = scenario.cells.reduce((remainingDry, cell) => (
     remainingDry * (1 - weatherCellIntensity(cell, elapsedTime, x, y))
   ), 1);
+  if (combined === 1) return 0;
   const cellStream = 7_200 + Math.round(x * (RADAR_COLUMNS - 1)) + Math.round(y * (RADAR_ROWS - 1)) * RADAR_COLUMNS;
   const localVariation = 0.92 + smoothNoise(seed, cellStream, elapsedTime, 27) * 0.08;
   const pulse = 0.94 + smoothNoise(seed, 7_500, elapsedTime, 18) * 0.06;
@@ -270,7 +272,15 @@ function rainEtaSeconds(seed: number, elapsedTime: number, x: number, y: number)
   return null;
 }
 
+// Outside every cell's lifetime all radar samples are exactly zero.
+function hasWeatherCell(seed: number, start: number, end: number): boolean {
+  return createWeatherScenario(seed).cells.some((cell) =>
+    cell.startSeconds < end && start < cell.startSeconds + cell.durationSeconds,
+  );
+}
+
 function buildRadar(seed: number, elapsedTime: number): WeatherRadarCell[] {
+  const active = hasWeatherCell(seed, elapsedTime, elapsedTime + 900);
   return Array.from({ length: WEATHER_RADAR_CELL_COUNT }, (_, index) => {
     const row = Math.floor(index / RADAR_COLUMNS);
     const column = index % RADAR_COLUMNS;
@@ -282,9 +292,9 @@ function buildRadar(seed: number, elapsedTime: number): WeatherRadarCell[] {
       column,
       x,
       y,
-      rainIntensity: radarIntensityAt(seed, elapsedTime, x, y),
-      rainProbability: radarProbabilityAt(seed, elapsedTime, x, y),
-      etaSeconds: rainEtaSeconds(seed, elapsedTime, x, y),
+      rainIntensity: active ? radarIntensityAt(seed, elapsedTime, x, y) : 0,
+      rainProbability: active ? radarProbabilityAt(seed, elapsedTime, x, y) : 0,
+      etaSeconds: active ? rainEtaSeconds(seed, elapsedTime, x, y) : null,
     };
   });
 }
@@ -371,28 +381,46 @@ function conditionFor(rainIntensity: number, rainProbability: number, wetness = 
   return "DRY";
 }
 
-function buildForecast(seed: number, elapsedTime: number): WeatherForecastPoint[] {
-  return FORECAST_MINUTES.map((minutesAhead) => {
-    const forecastTime = elapsedTime + minutesAhead * 60;
-    const samples = Array.from({ length: WEATHER_RADAR_CELL_COUNT }, (_, index) => {
-      const row = Math.floor(index / RADAR_COLUMNS);
-      const column = index % RADAR_COLUMNS;
-      const x = column / (RADAR_COLUMNS - 1);
-      const y = row / (RADAR_ROWS - 1);
-      return {
-        intensity: radarIntensityAt(seed, forecastTime, x, y),
-        probability: radarProbabilityAt(seed, forecastTime, x, y),
-      };
-    });
-    const rainIntensity = average(samples.map((sample) => sample.intensity));
-    const rainProbability = clamp01(average(samples.map((sample) => sample.probability)));
+function forecastPoint(seed: number, elapsedTime: number, minutesAhead: number): WeatherForecastPoint {
+  const forecastTime = elapsedTime + minutesAhead * 60;
+  if (!hasWeatherCell(seed, forecastTime, forecastTime + 300)) {
+    return { minutesAhead, condition: "DRY", rainProbability: 0, rainIntensity: 0 };
+  }
+  const samples = Array.from({ length: WEATHER_RADAR_CELL_COUNT }, (_, index) => {
+    const row = Math.floor(index / RADAR_COLUMNS);
+    const column = index % RADAR_COLUMNS;
+    const x = column / (RADAR_COLUMNS - 1);
+    const y = row / (RADAR_ROWS - 1);
     return {
-      minutesAhead,
-      condition: conditionFor(rainIntensity, rainProbability),
-      rainProbability,
-      rainIntensity,
+      intensity: radarIntensityAt(seed, forecastTime, x, y),
+      probability: radarProbabilityAt(seed, forecastTime, x, y),
     };
   });
+  const rainIntensity = average(samples.map((sample) => sample.intensity));
+  const rainProbability = clamp01(average(samples.map((sample) => sample.probability)));
+  return {
+    minutesAhead,
+    condition: conditionFor(rainIntensity, rainProbability),
+    rainProbability,
+    rainIntensity,
+  };
+}
+
+function buildForecast(seed: number, elapsedTime: number): WeatherForecastPoint[] {
+  return FORECAST_MINUTES.map((minutes) => forecastPoint(seed, elapsedTime, minutes));
+}
+
+/** Sample the same radar as the race, without running a second race or projecting traffic. */
+export function raceForecast(
+  seed: number,
+  circuit: Pick<CircuitDefinition, "totalLaps" | "referenceLapSeconds">,
+  elapsedSeconds = 0,
+  lapProgress = 0,
+) {
+  return Array.from({ length: circuit.totalLaps + 1 }, (_, completedLaps) => ({
+    completedLaps,
+    ...forecastPoint(seed, elapsedSeconds, Math.max(0, completedLaps - clamp01(lapProgress)) * circuit.referenceLapSeconds / 60),
+  }));
 }
 
 function aggregateSectors(zones: readonly TrackSurfaceZone[]): WeatherSectorState[] {

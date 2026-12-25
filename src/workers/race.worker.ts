@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 
-import type { RaceSnapshot, SimulationSpeed } from "@/domain/race";
+import { DEFAULT_SIMULATION_SPEED, type RaceSnapshot, type SimulationSpeed } from "@/domain/race";
 import { cancelCarPit, createInitialSnapshot, debugEnergyState, FIXED_STEP_SECONDS, requestPenaltyService, setCarCoolingMode, setCarEnergyMode, setCarPace, setCarPit, setCarStartingTyre, setCarTyreMode, setTeamOrder, stepSnapshot } from "@/simulation/engine";
 import type { WorkerCommand, WorkerEvent } from "@/simulation/protocol";
 import { criticalRaceControlTransition } from "@/simulation/race-control-transitions";
@@ -10,7 +10,7 @@ const STEP_MS = FIXED_STEP_SECONDS * 1_000;
 const MAX_STEPS_PER_PULSE = 500;
 
 let snapshot: RaceSnapshot = createInitialSnapshot();
-let speed: SimulationSpeed = 1;
+let speed: SimulationSpeed = DEFAULT_SIMULATION_SPEED;
 let paused = true;
 let autoPauseEnabled = true;
 let autoPauseReason: string | null = null;
@@ -62,6 +62,7 @@ context.onmessage = (message: MessageEvent<WorkerCommand>) => {
     switch (message.data.type) {
       case "INIT":
       case "RESET":
+        speed = DEFAULT_SIMULATION_SPEED;
         snapshot = createInitialSnapshot(message.data.seed, "PAUSED", message.data.gridOrder, message.data.weekendTyreUsage, message.data.setupPerformanceByCar, message.data.playerTeamId, message.data.weekendTyreInventory, message.data.circuitId, message.data.reliabilityByCar);
         paused = true;
         autoPauseReason = null;
@@ -71,7 +72,7 @@ context.onmessage = (message: MessageEvent<WorkerCommand>) => {
         break;
       case "LOAD_SNAPSHOT":
         snapshot = message.data.snapshot;
-        speed = message.data.speed ?? 1;
+        speed = message.data.speed ?? DEFAULT_SIMULATION_SPEED;
         paused = message.data.paused ?? true;
         autoPauseReason = null;
         accumulator = 0;

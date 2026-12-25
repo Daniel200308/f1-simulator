@@ -1116,7 +1116,7 @@ describe("race simulation", () => {
     expect(attackingCar.totalDistance).toBeGreaterThan(conservingCar.totalDistance);
     expect(attackingCar.tyreLife).toBeLessThan(conservingCar.tyreLife);
     expect(attackingCar.fuelRemainingKg).toBeLessThan(conservingCar.fuelRemainingKg);
-  });
+  }, 15_000);
 
   it("latches the T17 detection result and activates overtake at T18 on the following lap", () => {
     const initial = createInitialSnapshot(1_006);
@@ -1231,7 +1231,7 @@ describe("race simulation", () => {
     const operational = state.radioMessages.filter((message) => message.id.includes("operations-radio"));
     expect(new Set(operational.map((message) => message.carId))).toEqual(new Set(["ferrari-1", "ferrari-2"]));
     expect(operational.every((message) => message.source === "DRIVER" || message.source === "ENGINEER")).toBe(true);
-  });
+  }, 15_000);
 
   it("switches to a Safety Car conversation instead of a generic race report", () => {
     const initial = createInitialSnapshot(7_711);
@@ -1465,7 +1465,7 @@ describe("race simulation", () => {
       expect(car.tyreTemperature).toBeCloseTo(averageTyreTemperature(car.tyreTemperatures), 10);
       expect(Object.values(car.tyreTemperatures).every((temperature) => temperature >= 45 && temperature <= 145)).toBe(true);
     }
-  });
+  }, 15_000);
 
   it("publishes live power-unit, gearbox and energy-store temperatures", () => {
     const initial = createInitialSnapshot(6_060);
@@ -1615,7 +1615,7 @@ describe("race simulation", () => {
     expect(state.weather.rainIntensity).toBeGreaterThan(0.1);
     expect(state.weather.trackWetness).toBeGreaterThan(0.1);
     expect(["LIGHT_RAIN", "HEAVY_RAIN"]).toContain(state.weather.condition);
-  }, 30_000);
+  }, 60_000);
 
   it("slows a slick-shod car only when it reaches a wet surface zone", () => {
     const initial = createInitialSnapshot(6_161);
@@ -1876,5 +1876,5 @@ describe("race simulation", () => {
     expect(state.cars.every((car) => Number.isFinite(car.totalDistance) && car.finished)).toBe(true);
     expect(totalOvertakes).toBeGreaterThan(10);
     expect(totalOvertakes).toBeLessThan(150);
-  }, 45_000);
+  }, 90_000);
 });

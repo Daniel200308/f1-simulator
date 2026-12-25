@@ -8,6 +8,10 @@ describe("race timing store", () => {
     vi.restoreAllMocks();
   });
 
+  it("starts at 4× before the first worker snapshot", () => {
+    expect(useRaceStore.getInitialState().speed).toBe(4);
+  });
+
   it("samples displayed gaps once per real second", () => {
     let now = 100_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);

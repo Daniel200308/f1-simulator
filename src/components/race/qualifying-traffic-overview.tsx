@@ -324,10 +324,7 @@ function drawCarGlyph(context: CanvasRenderingContext2D, marker: AnimatedCar, x:
   if (marker.player) {
     context.lineWidth = 2.4;
     context.strokeStyle = marker.color;
-    context.shadowColor = marker.color;
-    context.shadowBlur = 11;
     context.stroke();
-    context.shadowBlur = 0;
     context.beginPath();
     context.arc(x, y, PLAYER_MARKER_CORE_RADIUS, 0, Math.PI * 2);
     context.fillStyle = phaseColor;

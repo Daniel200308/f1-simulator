@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BrainCircuit, Flag, HardDrive, Settings2, Trophy } from "lucide-react";
 
-import type { RaceSnapshot, TyreCompound } from "@/domain/race";
+import { DEFAULT_SIMULATION_SPEED, type RaceSnapshot, type TyreCompound } from "@/domain/race";
 import { CarStatusPanel } from "@/components/race/car-status";
 import { ChampionshipHub } from "@/components/race/championship-hub";
 import { CommandDock, type CommandDockControls } from "@/components/race/command-dock";
@@ -20,7 +20,7 @@ import { RaceTopbar, type RaceStartPhase } from "@/components/race/race-topbar";
 import { TimingTower } from "@/components/race/timing-tower";
 import { StrategyIntelligencePanel } from "@/components/race/strategy-intelligence-panel";
 import { TeamSelection } from "@/components/race/team-selection";
-import { WeekendHub } from "@/components/race/weekend-hub";
+import { SessionReport, WeekendHub } from "@/components/race/weekend-hub";
 import { DEFAULT_PLAYER_TEAM_ID, playerCarIdsFor } from "@/fixtures/grid";
 import { useRaceWorker } from "@/hooks/use-race-worker";
 import { usePitwallAudio } from "@/hooks/use-pitwall-audio";
@@ -30,10 +30,9 @@ import { buildRaceReport } from "@/simulation/race-report";
 import { createGameSave, parseGameSave, stringifyGameSave } from "@/simulation/game-save";
 import { createChampionship, currentChampionshipRound, recordRoundResult, type ChampionshipState } from "@/simulation/championship";
 import { applyGridPenaltyToCars, applySeededWeekendWear, assessReliability, consumePendingGridPenalty, createReliabilityState, performBetweenRoundMaintenance, type MaintenanceAction, type ReliabilityState } from "@/simulation/reliability";
-import { buildRaceStartingTyrePlan } from "@/simulation/starting-tyre-strategy";
+import type { RaceStrategyPlan } from "@/simulation/race-strategy-plans";
+import { RacePreparation, type RaceBriefing } from "./race-preparation";
 import { circuitById } from "@/simulation/track";
-import { chooseRaceStartTyreSet, type RaceStartTyreSelection } from "@/simulation/tyre-allocation";
-import { createSpatialWeather } from "@/simulation/weather";
 import {
   abortQualifyingLap,
   coolDownQualifyingCar,
@@ -131,9 +130,10 @@ export function RaceShell() {
   const [startPhase, setStartPhase] = useState<RaceStartPhase>("MENU");
   const [lightsOn, setLightsOn] = useState(0);
   const [weekend, setWeekend] = useState(() => createWeekendState(DEFAULT_SEED, DEFAULT_PLAYER_TEAM_ID));
-  const [startingTyres, setStartingTyres] = useState<Record<string, RaceStartTyreSelection>>(() => Object.fromEntries(playerCarIdsFor(DEFAULT_PLAYER_TEAM_ID).map((carId) => [carId, chooseRaceStartTyreSet(carId, "MEDIUM")])));
+  const [targets, setTargets] = useState<Record<string, { plan: RaceStrategyPlan; fromStop: number }>>({});
   const [activeWeekendReport, setActiveWeekendReport] = useState<WeekendSessionReport | null>(null);
   const [replayRecording, setReplayRecording] = useState<RaceReplayRecording | null>(null);
+  const [strategyPage, setStrategyPage] = useState<"Weather" | "Decision">("Decision");
   const [strategyCarId, setStrategyCarId] = useState<string | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
   const [championship, setChampionship] = useState(() => createChampionship());
@@ -154,7 +154,6 @@ export function RaceShell() {
   const lastAutosaveTick = useRef(-1);
   const presentedWeekendReports = useRef(0);
   const qualifyingTickCarry = useRef(0);
-  const raceTyreDefaultsSeed = useRef<number | null>(null);
   const snapshot = useRaceStore((state) => state.snapshot);
   const speed = useRaceStore((state) => state.speed);
   const paused = useRaceStore((state) => state.paused);
@@ -167,6 +166,14 @@ export function RaceShell() {
     && snapshot.playerTeamId === weekend.playerTeamId);
   const playerCarIds = playerCarIdsFor(selectedTeamId);
   const selectedCar = snapshot?.cars.find((car) => car.carId === selectedCarId);
+  const activeTarget = targets[selectedCarId];
+  const plan = activeTarget?.plan;
+  const stintIndex = (selectedCar?.pitStops ?? 0) - (activeTarget?.fromStop ?? 0);
+  const nextStop = plan?.stints[stintIndex];
+  const nextCompound = plan?.stints[stintIndex + 1]?.compound;
+  const pitTarget = plan && nextStop?.pitAtEnd && nextCompound
+    ? { planId: plan.id, lap: nextStop.endLap, compound: nextCompound }
+    : undefined;
   const selectedCarActive = Boolean(selectedCar
     && selectedCar.teamId === snapshot?.playerTeamId
     && !selectedCar.finished
@@ -174,7 +181,7 @@ export function RaceShell() {
   const qualifyingLiveSession = weekend.qualifyingLive?.session;
   const qualifyingLiveStatus = weekend.qualifyingLive?.status;
   const qualifyingLivePaused = weekend.qualifyingLive?.paused ?? false;
-  const qualifyingLiveSpeed = weekend.qualifyingLive?.speed ?? 1;
+  const qualifyingLiveSpeed = weekend.qualifyingLive?.speed ?? DEFAULT_SIMULATION_SPEED;
   const circuit = circuitById(weekend.circuitId);
   usePitwallAudio(snapshot, { enabled: preferences.audioEnabled, volume: preferences.volume });
 
@@ -237,7 +244,8 @@ export function RaceShell() {
     setChampionshipOpen(false);
     setSaveManagerOpen(false);
     finalReportOpened.current = save.raceSnapshot.status === "FINISHED";
-    controls.loadSnapshot(save.raceSnapshot, 1, true);
+    setTargets({});
+    controls.loadSnapshot(save.raceSnapshot);
     setLastSavedAt(save.savedAt);
     setHasAutosave(true);
   }, [controls, setSelectedCarId]);
@@ -301,19 +309,6 @@ export function RaceShell() {
   }, [weekend]);
 
   useEffect(() => {
-    if (weekend.currentSession !== "RACE" || raceTyreDefaultsSeed.current === weekend.seed) return;
-    const plan = buildRaceStartingTyrePlan({
-      seed: weekend.seed,
-      gridOrder: weekend.gridOrder,
-      tyreUsage: weekend.tyreUsage,
-      weather: createSpatialWeather(weekend.seed, 0, { trackLengthMeters: circuit.lengthMeters }),
-    });
-    const defaults = Object.fromEntries(playerCarIdsFor(selectedTeamId).map((carId) => [carId, chooseRaceStartTyreSet(carId, plan[carId].compound, weekend.tyreInventory)]));
-    raceTyreDefaultsSeed.current = weekend.seed;
-    setStartingTyres(defaults);
-  }, [circuit.lengthMeters, selectedTeamId, weekend.currentSession, weekend.gridOrder, weekend.seed, weekend.tyreInventory, weekend.tyreUsage]);
-
-  useEffect(() => {
     if ((qualifyingLiveStatus !== "RUNNING" && qualifyingLiveStatus !== "CHECKERED") || qualifyingLivePaused) return;
     qualifyingTickCarry.current = 0;
     let lastWallTime = performance.now();
@@ -372,9 +367,10 @@ export function RaceShell() {
     startTimers.current = [];
   }
 
-  function startRace() {
+  function startRace(entries: RaceBriefing) {
+    setTargets(Object.fromEntries(Object.entries(entries).map(([id, entry]) => [id, { plan: entry.plan, fromStop: 0 }])));
     clearStartTimers();
-    pendingReplayReset.current = { expectedSeed: weekend.seed, expectedStartingTyres: Object.fromEntries(Object.entries(startingTyres).map(([carId, selection]) => [carId, selection.compound])) };
+    pendingReplayReset.current = { expectedSeed: weekend.seed, expectedStartingTyres: Object.fromEntries(Object.entries(entries).map(([carId, { selection }]) => [carId, selection.compound])) };
     replayRecorder.current.reset();
     setReplayRecording(null);
     finalReportOpened.current = false;
@@ -391,7 +387,7 @@ export function RaceShell() {
     if (penalty.penaltyPlaces > 0) setWeekend((current) => ({ ...current, gridOrder: raceGridOrder }));
     setReliability(penalty.state);
     controls.reset(weekend.seed, raceGridOrder, weekend.tyreUsage, setupPerformanceByCar, selectedTeamId, weekend.tyreInventory, weekend.circuitId, reliabilityByCar);
-    playerCarIds.forEach((carId) => controls.setStartingTyre(carId, startingTyres[carId].compound, startingTyres[carId].id));
+    playerCarIds.forEach((carId) => controls.setStartingTyre(carId, entries[carId].selection.compound, entries[carId].selection.id));
     setStartPhase("LIGHTS");
     setLightsOn(1);
     for (let count = 2; count <= 5; count += 1) {
@@ -416,9 +412,7 @@ export function RaceShell() {
     setReportOpen(false);
     setActiveWeekendReport(null);
     presentedWeekendReports.current = 0;
-    raceTyreDefaultsSeed.current = null;
     setTeamConfirmed(false);
-    setStartingTyres(Object.fromEntries(playerCarIds.map((carId) => [carId, chooseRaceStartTyreSet(carId, "MEDIUM")])));
     const nextSeed = freshWeekendSeed();
     pendingReplayReset.current = { expectedSeed: nextSeed, expectedStartingTyres: null };
     const firstChampionship = createChampionship();
@@ -437,12 +431,9 @@ export function RaceShell() {
 
   function confirmTeamSelection() {
     const carIds = playerCarIdsFor(selectedTeamId);
-    const tyres = Object.fromEntries(carIds.map((carId) => [carId, chooseRaceStartTyreSet(carId, "MEDIUM")]));
     const weekendSeed = freshWeekendSeed();
     const firstCircuitId = currentChampionshipRound(championship)?.circuitId ?? circuit.id;
     setWeekend(createWeekendState(weekendSeed, selectedTeamId, firstCircuitId));
-    raceTyreDefaultsSeed.current = null;
-    setStartingTyres(tyres);
     setActiveWeekendReport(null);
     presentedWeekendReports.current = 0;
     setSelectedCarId(carIds[0]);
@@ -464,9 +455,7 @@ export function RaceShell() {
     const nextWeekend = createWeekendState(nextSeed, selectedTeamId, round.circuitId);
     recordedRaceKey.current = null;
     finalReportOpened.current = false;
-    raceTyreDefaultsSeed.current = null;
     setWeekend(nextWeekend);
-    setStartingTyres(Object.fromEntries(playerCarIds.map((carId) => [carId, chooseRaceStartTyreSet(carId, "MEDIUM", nextWeekend.tyreInventory)])));
     setStartPhase("MENU");
     setReportOpen(false);
     setChampionshipOpen(false);
@@ -546,25 +535,36 @@ export function RaceShell() {
   return (
     <main className="pitwall-shell" data-high-contrast={preferences.highContrast} data-reduced-motion={preferences.reducedMotion}>
       {startPhase === "MENU" && !teamConfirmed && (
-        <TeamSelection circuitName={circuit.shortName} onConfirm={confirmTeamSelection} onSelect={setSelectedTeamId} selectedTeamId={selectedTeamId} />
+        <TeamSelection utilities={systemUtilities} circuitName={circuit.shortName} onConfirm={confirmTeamSelection} onSelect={setSelectedTeamId} selectedTeamId={selectedTeamId} />
       )}
-      {startPhase === "MENU" && teamConfirmed && (
+      {startPhase === "MENU" && teamConfirmed && (weekend.currentSession === "RACE" ? (
+        <>
+          <RacePreparation
+            gridPenalty={reliability.pendingGridPenaltyPlaces}
+            key={weekend.seed}
+            onStart={startRace}
+            onSelectSet={(carId, id) => setWeekend((current) => reserveRacePreparationTyreSet(current, carId, id))}
+            state={weekend}
+            utilities={systemUtilities}
+          />
+          {activeWeekendReport && <SessionReport onClose={() => setActiveWeekendReport(null)} report={activeWeekendReport} />}
+        </>
+      ) : (
         <WeekendHub
+          utilities={systemUtilities}
           activeReport={activeWeekendReport}
           onCloseReport={() => setActiveWeekendReport(null)}
           onRunSession={runCurrentWeekendSession}
           onSetupChange={(carId, setup) => setWeekend((current) => setWeekendCarSetup(current, carId, setup))}
-          onStartRace={startRace}
-          onStartingTyreChange={(carId, selection) => {
-            setStartingTyres((current) => ({ ...current, [carId]: selection }));
-            setWeekend((current) => reserveRacePreparationTyreSet(current, carId, selection.id));
-          }}
-          startingTyres={startingTyres}
           state={weekend}
         />
-      )}
+      ))}
       <div aria-hidden={startPhase === "MENU" ? true : undefined} className="race-surface" inert={startPhase === "MENU" ? true : undefined}>
         <RaceTopbar
+          onWeather={selectedCarActive && selectedCar ? () => {
+            setStrategyPage("Weather");
+            setStrategyCarId(selectedCar.carId);
+          } : undefined}
           snapshot={snapshot}
           speed={speed}
           paused={paused}
@@ -590,13 +590,13 @@ export function RaceShell() {
               <button aria-label="Open save manager" disabled={!saveStateReady} onClick={() => { controls.pause(); setSaveManagerOpen(true); }} title="Save and restore" type="button"><HardDrive aria-hidden="true" size={14} /><span>SAVE</span></button>
               <button aria-label="Open championship" onClick={() => setChampionshipOpen(true)} title={`Championship${applyGridDropLabel(reliability.pendingGridPenaltyPlaces)}`} type="button"><Trophy aria-hidden="true" size={14} /><span>SEASON</span>{reliability.pendingGridPenaltyPlaces > 0 && <b>{reliability.pendingGridPenaltyPlaces}</b>}</button>
               <button aria-label="Open display and audio settings" onClick={() => setPreferencesOpen(true)} title="Display and audio settings" type="button"><Settings2 aria-hidden="true" size={14} /><span>SETTINGS</span></button>
-              <button aria-label="Open strategy intelligence" disabled={!snapshot || !selectedCarActive} onClick={() => setStrategyCarId(selectedCar?.carId ?? null)} type="button"><BrainCircuit aria-hidden="true" size={14} /><span>STRATEGY</span></button>
+              <button aria-label="Open strategy intelligence" disabled={!snapshot || !selectedCarActive} onClick={() => { setStrategyPage("Decision"); setStrategyCarId(selectedCar?.carId ?? null); }} type="button"><BrainCircuit aria-hidden="true" size={14} /><span>STRATEGY</span></button>
               <button aria-label="Open race report" disabled={!snapshot || !replayRecording?.frames.length} onClick={() => { controls.pause(); setReportOpen(true); }} type="button"><Trophy aria-hidden="true" size={14} /><span>REPORT</span></button>
             </div>
           </div>
-          <RaceMap startPhase={startPhase} lightsOn={lightsOn} />
+          {startPhase !== "MENU" && <RaceMap startPhase={startPhase} lightsOn={lightsOn} />}
           <div className="command-strip">
-            <CommandDock car={selectedCar} controls={commandControls} pitLaneOpen={snapshot?.pitLaneOpen !== false} />
+            <CommandDock pitTarget={pitTarget} car={selectedCar} controls={commandControls} pitLaneOpen={snapshot?.pitLaneOpen !== false} />
           </div>
         </section>
         <CarStatusPanel />
@@ -605,7 +605,16 @@ export function RaceShell() {
 
       {strategyCarId === selectedCar?.carId && selectedCarActive && snapshot && selectedCar && (
         <StrategyIntelligencePanel
+          initialPage={strategyPage}
           car={selectedCar}
+          paused={paused}
+          onPlayback={paused ? controls.play : controls.pause}
+          onSelectCar={(id) => { setSelectedCarId(id); setStrategyCarId(id); }}
+          pitTarget={pitTarget}
+          onSetPlan={(next) => {
+            setTargets((current) => ({ ...current, [selectedCarId]: { plan: next, fromStop: selectedCar.pitStops } }));
+            setStrategyCarId(null);
+          }}
           onBox={(compound) => { commandControls.box(selectedCar.carId, compound); setStrategyCarId(null); }}
           onClose={() => setStrategyCarId(null)}
           onStayOut={() => { commandControls.stayOut(selectedCar.carId); setStrategyCarId(null); }}
@@ -622,7 +631,6 @@ export function RaceShell() {
         />
       )}
 
-      {startPhase === "MENU" && systemUtilities}
       {systemOverlays}
       {tourOpen && (teamConfirmed || tourForced) && <FirstWeekendTour onComplete={() => { window.localStorage.setItem(TOUR_KEY, "complete"); setTourForced(false); setTourOpen(false); }} />}
 

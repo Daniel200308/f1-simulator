@@ -77,3 +77,26 @@ export function distanceToCenterline(point: TrackPoint, projectedCenterline: rea
   }
   return nearest;
 }
+
+/** Place codes in priority order, preserving the actual dot positions in a pack. */
+export function driverLabelOffsets(points: readonly TrackPoint[], height: number): (number | null)[] {
+  const placed: TrackPoint[] = [];
+  return points.map(({ x, y }) => {
+    // Offsets are measured to the baseline of a bottom-anchored Pixi label.
+    for (const offset of [-12, 24]) {
+      const center = y + offset - 6;
+      if (center < 6 || center > height - 6) continue;
+      if (placed.some((p) => Math.abs(p.x - x) < 30 && Math.abs(p.y - center) < 14)) continue;
+      if (points.some((p) => Math.abs(p.x - x) < 21 && Math.abs(p.y - center) < 14)) continue;
+      placed.push({ x, y: center });
+      return offset;
+    }
+    // Keep the selected car identifiable even on a vertical, nose-to-tail straight.
+    if (placed.length === 0) {
+      const offset = y < 24 ? 24 : -12;
+      placed.push({ x, y: y + offset - 6 });
+      return offset;
+    }
+    return null;
+  });
+}

@@ -6,6 +6,7 @@ import {
   createWeatherScenario,
   effectiveWaterAtDistance,
   forecastAtMinutes,
+  raceForecast,
   summarizeWeatherSectors,
   updateSpatialWeather,
   WEATHER_RADAR_CELL_COUNT,
@@ -23,6 +24,35 @@ function expectUnitInterval(value: number): void {
 }
 
 describe("spatial weather", () => {
+  it("extends the same radar through the estimated finish without changing the live forecast", () => {
+    const circuit = { totalLaps: 52, referenceLapSeconds: 90 };
+    const seed = 20_260_712;
+    const samples = raceForecast(seed, circuit);
+    expect(samples).toHaveLength(53);
+    expect(samples[0]).toMatchObject(createSpatialWeather(seed).forecast![0]);
+    expect(samples[10]).toMatchObject(createSpatialWeather(seed).forecast![4]);
+    expect(samples.at(-1)).toMatchObject({ completedLaps: 52, minutesAhead: 78 });
+    expect(samples).toEqual(raceForecast(seed, circuit));
+    samples.forEach((point) => expectUnitInterval(point.rainProbability));
+  });
+
+  it("moves the race forecast with the simulation clock and remaining distance", () => {
+    const seed = 20_260_804;
+    const all = raceForecast(seed, { totalLaps: 52, referenceLapSeconds: 90 });
+    const live = raceForecast(seed, { totalLaps: 32, referenceLapSeconds: 90 }, 1800);
+    const midLap = raceForecast(seed, { totalLaps: 32, referenceLapSeconds: 90 }, 1845, 0.5);
+    expect(midLap[0].minutesAhead).toBe(0);
+    expect(midLap[1].minutesAhead).toBe(0.75);
+    expect(midLap[1].rainProbability).toBe(live[1].rainProbability);
+    expect(live).toHaveLength(33);
+    for (const point of live) {
+      const expected = all[20 + point.completedLaps];
+      expect(point.rainProbability).toBe(expected.rainProbability);
+      expect(point.rainIntensity).toBe(expected.rainIntensity);
+      expect(point.minutesAhead).toBe(point.completedLaps * 1.5);
+    }
+  });
+
   it("creates bounded radar, surface, sector, and forecast data", () => {
     const weather = createSpatialWeather(20_260_712);
 

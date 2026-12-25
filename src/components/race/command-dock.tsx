@@ -5,6 +5,7 @@ import type { CSSProperties } from "react";
 import { ArrowLeftRight, Shield, Swords } from "lucide-react";
 
 import type { EnergyMode, PaceMode, RaceCarState, TeamOrderType, TyreCompound, TyreMode, TyreSetState } from "@/domain/race";
+import type { RacePitTarget } from "@/simulation/race-strategy-plans";
 import { TyreBadge } from "@/components/race/tyre-badge";
 import { tyreSetLabel, tyreSetNumber } from "@/components/race/format";
 import { DEFAULT_PLAYER_TEAM_ID, DRIVER_BY_ID, playerCarIdsFor, TEAM_BY_ID } from "@/fixtures/grid";
@@ -55,7 +56,7 @@ function LevelGlyph({ level, kind }: { level: number; kind: "pace" | "energy" | 
   return <span className={`control-glyph control-glyph--${kind}`}>{Array.from({ length: kind === "pace" ? 5 : 4 }, (_, index) => <i className={index < level ? "is-on" : ""} key={index} />)}</span>;
 }
 
-export function CommandDock({ car, controls, pitLaneOpen }: { car?: RaceCarState; controls: CommandDockControls; pitLaneOpen: boolean }) {
+export function CommandDock({ car, controls, pitLaneOpen, pitTarget }: { pitTarget?: RacePitTarget; car?: RaceCarState; controls: CommandDockControls; pitLaneOpen: boolean }) {
   const snapshot = useRaceStore((state) => state.snapshot);
   const selectedCarId = useRaceStore((state) => state.selectedCarId);
   const setSelectedCarId = useRaceStore((state) => state.setSelectedCarId);
@@ -72,8 +73,9 @@ export function CommandDock({ car, controls, pitLaneOpen }: { car?: RaceCarState
   );
   const availableSetsFor = (compound: TyreCompound) => usableSetsFor(compound).length;
   const canCallPit = Boolean(enabled && car?.pitStatus === "TRACK" && pitLaneOpen);
-  // Derived rather than synced: a pit call that is no longer possible closes the
-  // list without an extra render pass.
+  const target = pitTarget && enabled
+    ? `PLAN ${pitTarget.planId} · L${pitTarget.lap} → ${pitTarget.compound[0]}`
+    : null;
   const activeCompound = canCallPit ? openCompound : null;
   const openSets = activeCompound ? usableSetsFor(activeCompound) : [];
 
@@ -113,7 +115,7 @@ export function CommandDock({ car, controls, pitLaneOpen }: { car?: RaceCarState
                 type="button"
               >
                 <i />
-                <span><b>{playerDriver.shortName}</b><small>#{playerDriver.number} · {playerCar ? `P${playerCar.racePosition}` : "GRID"}</small></span>
+                <span><b>{playerDriver.shortName}</b><small>{playerCar ? `P${playerCar.racePosition}` : "GRID"}</small></span>
               </button>
             );
           })}
@@ -151,7 +153,13 @@ export function CommandDock({ car, controls, pitLaneOpen }: { car?: RaceCarState
       </section>
 
       <section className="pit-tyre-control" ref={pitSectionRef}>
-        <header><span>NEXT TYRE</span><b>{pitLaneOpen ? "PIT OPEN" : "PIT CLOSED"}</b></header>
+        <header>
+          <span>{car?.scheduledPitCompound ? `BOX · ${car.scheduledPitCompound}` : "NEXT TYRE"}</span>
+          <b data-due={Boolean(target && car && pitTarget && car.currentLap >= pitTarget.lap - 1)}
+            title={target ? `Pit target for ${driver?.shortName}. Call the stop manually.` : undefined}>
+            {!pitLaneOpen ? "PIT CLOSED" : car?.scheduledPitCompound ? "CALLED" : target ?? "PIT OPEN"}
+          </b>
+        </header>
         <div className="pit-tyre-control__buttons">{PIT_COMPOUNDS.map((compound) => {
           const available = availableSetsFor(compound);
           const isScheduled = car?.scheduledPitCompound === compound;

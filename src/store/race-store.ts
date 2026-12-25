@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import type { RaceSnapshot, SimulationSpeed } from "@/domain/race";
+import { DEFAULT_SIMULATION_SPEED, type RaceSnapshot, type SimulationSpeed } from "@/domain/race";
 import { PLAYER_CAR_IDS } from "@/fixtures/grid";
 
 interface RaceStore {
@@ -24,7 +24,7 @@ interface RaceStore {
 
 export const useRaceStore = create<RaceStore>((set) => ({
   snapshot: null,
-  speed: 1,
+  speed: DEFAULT_SIMULATION_SPEED,
   paused: true,
   autoPauseEnabled: true,
   autoPauseReason: null,

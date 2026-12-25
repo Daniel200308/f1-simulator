@@ -1,316 +1,107 @@
 "use client";
 
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  BrainCircuit,
-  CircleAlert,
-  CloudRain,
-  Flag,
-  Gauge,
-  MapPin,
-  Route,
-  ShieldCheck,
-  Timer,
-  Trophy,
-  Users,
-  Wrench,
-  X,
-} from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { ArrowRight, CloudRain, Compass, Pause, Play, Route, X } from "lucide-react";
 
-import { TyreBadge } from "@/components/race/tyre-badge";
 import type { RaceCarState, RaceSnapshot, TyreCompound } from "@/domain/race";
-import { DRIVER_BY_ID, TEAM_BY_ID } from "@/fixtures/grid";
-import {
-  calculateStrategyIntelligence,
-  type OpportunityState,
-  type StrategyRiskLevel,
-  type StrategyScenario,
-  type StrategyScenarioKind,
-} from "@/simulation/strategy-intelligence";
-import { buildRaceStrategyPlans, type RaceStrategyPlan } from "@/simulation/race-strategy-plans";
+import { DRIVER_BY_ID, playerCarIdsFor, TEAM_BY_ID } from "@/fixtures/grid";
+import { calculateStrategyIntelligence, type StrategyScenario } from "@/simulation/strategy-intelligence";
+import { buildRaceStrategyPlans, type RacePitTarget, type RaceStrategyPlan } from "@/simulation/race-strategy-plans";
 import { circuitById } from "@/simulation/track";
-
+import { raceForecast } from "@/simulation/weather";
+import { StintTrack } from "./race-preparation";
+import { TyreBadge } from "./tyre-badge";
 import styles from "./strategy-intelligence-panel.module.css";
 
 export interface StrategyIntelligencePanelProps {
+  initialPage: "Weather" | "Decision";
   snapshot: RaceSnapshot;
   car: RaceCarState;
+  paused: boolean;
+  pitTarget?: RacePitTarget;
+  onPlayback: () => void;
+  onSelectCar: (id: string) => void;
+  onSetPlan: (plan: RaceStrategyPlan) => void;
   onBox: (compound: TyreCompound) => void;
   onStayOut: () => void;
   onClose: () => void;
 }
 
-const RISK_CLASS: Record<StrategyRiskLevel, string> = {
-  LOW: styles.riskLow,
-  MEDIUM: styles.riskMedium,
-  HIGH: styles.riskHigh,
-  CRITICAL: styles.riskCritical,
-};
+const pages = [
+  { label: "Decision", icon: Compass },
+  { label: "Tyre plans", icon: Route },
+  { label: "Weather", icon: CloudRain },
+] as const;
 
-const OPPORTUNITY_CLASS: Record<OpportunityState, string> = {
-  CAPTURED: styles.opportunityCaptured,
-  MISSED: styles.opportunityMissed,
-  NONE: styles.opportunityNone,
-};
+const percent = (value: number) => Math.round(value * 100) + "%";
+const condition = (value: string) => value.replaceAll("_", " ").toLowerCase();
 
-const SCENARIO_ICON: Record<StrategyScenarioKind, typeof Wrench> = {
-  BOX_NOW: Wrench,
-  STAY_OUT: ShieldCheck,
-  UNDERCUT: Route,
-  OVERCUT: Timer,
-};
-
-function formatProjectedTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds >= 9_999) return "—";
-  const hours = Math.floor(seconds / 3_600);
-  const minutes = Math.floor((seconds % 3_600) / 60);
-  const remainder = Math.floor(seconds % 60);
-  return hours > 0
-    ? `${hours}:${minutes.toString().padStart(2, "0")}:${remainder.toString().padStart(2, "0")}`
-    : `${minutes}:${remainder.toString().padStart(2, "0")}`;
+function useRaceForecast(snapshot: RaceSnapshot, car: RaceCarState) {
+  const circuit = circuitById(snapshot.circuitId);
+  const laps = Math.max(1, circuit.totalLaps - car.currentLap + 1);
+  // Sample the radar at ten-second intervals, accounting for the part of this lap already driven.
+  const now = Math.floor(snapshot.elapsedTime / 10) * 10;
+  const progress = Math.floor(10 * car.lapDistance / circuit.lengthMeters) / 10;
+  return useMemo(() => raceForecast(snapshot.seed, {
+    totalLaps: laps, referenceLapSeconds: circuit.referenceLapSeconds,
+  }, now, progress), [snapshot.seed, now, progress, laps, circuit.referenceLapSeconds]);
 }
 
-function actionLabel(scenario: StrategyScenario): string {
-  if (!scenario.feasible) return "UNAVAILABLE";
-  if (scenario.id === "BOX_NOW") return `BOX · ${scenario.compound}`;
-  if (scenario.id === "UNDERCUT") return `ATTEMPT UNDERCUT · ${scenario.compound}`;
-  if (scenario.id === "OVERCUT") return "EXTEND FOR OVERCUT";
-  return "STAY OUT";
-}
-
-/**
- * One alternative call, expressed as its cost against the recommendation.
- * A comparison row answers "why not this one?" directly, which a second full
- * card full of empty fields does not.
- */
-function AlternativeRow({
-  scenario,
-  recommended,
-  onExecute,
-}: {
-  scenario: StrategyScenario;
-  recommended: StrategyScenario;
-  onExecute: (scenario: StrategyScenario) => void;
+function RaceOutlook({ snapshot, car, advice, forecast }: Pick<StrategyIntelligencePanelProps, "snapshot" | "car"> & {
+  advice: string;
+  forecast: ReturnType<typeof raceForecast>;
 }) {
-  const deltaSeconds = scenario.projectedRemainingTimeSeconds - recommended.projectedRemainingTimeSeconds;
-  const positionDelta = scenario.predictedFinishPosition - recommended.predictedFinishPosition;
-  const blocker = scenario.feasible ? null : scenario.reasons.find((reason) => /not|cannot|unavailable|closed|no /i.test(reason)) ?? "Not available right now";
-
-  return (
-    <article className={styles.alternativeRow} data-feasible={scenario.feasible}>
-      <span className={styles.alternativeIdentity}>
-        <TyreBadge compound={scenario.compound} size="small" title={`${scenario.compound} tyre`} />
-        <span><strong>{scenario.label}</strong><small>{scenario.compound}</small></span>
-      </span>
-
-      <span className={styles.alternativeCost} data-worse={deltaSeconds > 0}>
-        <small>VS CALL</small>
-        <strong>{scenario.feasible ? `${deltaSeconds >= 0 ? "+" : ""}${deltaSeconds.toFixed(1)}s` : "—"}</strong>
-      </span>
-
-      <span className={styles.alternativeCost} data-worse={positionDelta > 0}>
-        <small>FINISH</small>
-        <strong>{scenario.feasible ? `P${scenario.predictedFinishPosition}${positionDelta === 0 ? "" : ` (${positionDelta > 0 ? "+" : ""}${positionDelta})`}` : "—"}</strong>
-      </span>
-
-      <span className={styles.alternativeRisks}>
-        <b data-level={scenario.traffic.level.toLowerCase()}>TRAFFIC {scenario.traffic.level}</b>
-        <b data-level={scenario.tyreRisk.level.toLowerCase()}>TYRE {scenario.tyreRisk.level}</b>
-      </span>
-
-      <span className={styles.alternativeVerdict}>{blocker ?? scenario.reasons[0]}</span>
-
-      <button
-        className={styles.alternativeAction}
-        disabled={!scenario.feasible}
-        onClick={() => onExecute(scenario)}
-        title={scenario.feasible ? `Execute ${scenario.label}` : blocker ?? "Not available"}
-        type="button"
-      >{scenario.feasible ? "TAKE" : "N/A"}</button>
-    </article>
-  );
-}
-
-function ScenarioCard({
-  scenario,
-  onExecute,
-}: {
-  scenario: StrategyScenario;
-  onExecute: (scenario: StrategyScenario) => void;
-}) {
-  const Icon = SCENARIO_ICON[scenario.id];
-  const deltaLabel = scenario.projectedFinishTimeDeltaSeconds === 0
-    ? "FASTEST"
-    : scenario.feasible ? `+${scenario.projectedFinishTimeDeltaSeconds.toFixed(1)}s` : "N/A";
-
-  return (
-    <article
-      aria-label={`${scenario.label} scenario${scenario.recommended ? ", recommended" : ""}`}
-      className={`${styles.scenarioCard} ${scenario.recommended ? styles.recommendedCard : ""} ${!scenario.feasible ? styles.unavailableCard : ""}`}
-    >
-      <header className={styles.scenarioHeader}>
-        <span className={styles.scenarioIcon} aria-hidden="true"><Icon size={18} /></span>
-        <div>
-          {/* The card is now only used for the recommendation, so it names the
-              call rather than repeating an option number that appeared on
-              several cards at once. */}
-          <span className={styles.scenarioIndex}>{scenario.recommended ? "PIT WALL CALL" : `OPTION ${scenario.rank.toString().padStart(2, "0")}`}</span>
-          <h3>{scenario.label}</h3>
-        </div>
-        <TyreBadge compound={scenario.compound} size="medium" />
-      </header>
-
-      {scenario.recommended ? (
-        <span className={styles.recommendedFlag}><Trophy size={12} aria-hidden="true" /> RECOMMENDED</span>
-      ) : null}
-
-      <div className={styles.timeBlock}>
-        <div>
-          <span>VS BEST</span>
-          <strong className={scenario.projectedFinishTimeDeltaSeconds === 0 ? styles.fastest : ""}>{deltaLabel}</strong>
-        </div>
-        <div>
-          <span>FINISH ETA</span>
-          <strong>{formatProjectedTime(scenario.projectedTotalRaceTimeSeconds)}</strong>
-        </div>
-      </div>
-
-      <div className={styles.positionFlow} aria-label={`Rejoin ${scenario.predictedRejoinPosition ? `position ${scenario.predictedRejoinPosition}` : "not applicable"}, predicted finish position ${scenario.predictedFinishPosition}`}>
-        <span><MapPin size={13} aria-hidden="true" /><small>REJOIN</small><strong>{scenario.predictedRejoinPosition ? `P${scenario.predictedRejoinPosition}` : "—"}</strong></span>
-        <i aria-hidden="true" />
-        <span><Flag size={13} aria-hidden="true" /><small>FINISH</small><strong>P{scenario.predictedFinishPosition}</strong></span>
-        <i aria-hidden="true" />
-        <span className={styles.trafficState}><Users size={13} aria-hidden="true" /><small>TRAFFIC</small><strong>{scenario.traffic.level}</strong></span>
-      </div>
-
-      <div className={styles.riskStack}>
-        <RiskMeter label="TYRE RISK" level={scenario.tyreRisk.level} score={scenario.tyreRisk.score} />
-        <RiskMeter label="THERMAL" level={scenario.thermalRisk.level} score={scenario.thermalRisk.score} />
-      </div>
-
-      <div className={styles.opportunities}>
-        <OpportunityPill icon={Flag} label="SC / VSC" state={scenario.safetyCarOpportunity.state} value={scenario.safetyCarOpportunity.valueSeconds} />
-        <OpportunityPill icon={CloudRain} label="WEATHER" state={scenario.weatherOpportunity.state} value={scenario.weatherOpportunity.valueSeconds} />
-      </div>
-
-      <ul className={styles.reasonList}>
-        {scenario.reasons.map((reason) => <li key={reason}>{reason}</li>)}
-      </ul>
-
-      <div className={styles.cardFooter}>
-        <span className={styles.confidence}><Gauge size={13} aria-hidden="true" /> CONFIDENCE <b>{Math.round(scenario.confidence * 100)}%</b></span>
-        <button
-          aria-label={`${actionLabel(scenario)} for ${scenario.label} scenario`}
-          className={styles.executeButton}
-          disabled={!scenario.feasible}
-          onClick={() => onExecute(scenario)}
-          type="button"
-        >
-          {actionLabel(scenario)}
-        </button>
-      </div>
-    </article>
-  );
-}
-
-function RiskMeter({ label, level, score }: { label: string; level: StrategyRiskLevel; score: number }) {
-  return (
-    <div className={`${styles.riskMeter} ${RISK_CLASS[level]}`} title={`${label}: ${level}`}>
-      <span>{label}</span>
-      <i
-        aria-label={`${label.toLowerCase()} ${level.toLowerCase()}, ${Math.round(score * 100)} percent`}
-        aria-valuemax={100}
-        aria-valuemin={0}
-        aria-valuenow={Math.round(score * 100)}
-        role="meter"
-      ><b style={{ width: `${score * 100}%` }} /></i>
-      <strong>{level}</strong>
+  const { weather } = snapshot;
+  const laps = forecast.length - 1;
+  const [offset, setOffset] = useState<number | null>(null);
+  const firstRain = forecast.find((point) => point.condition.endsWith("RAIN"));
+  const selected = forecast[Math.min(laps, offset ?? firstRain?.completedLaps ?? 0)];
+  const lapLabel = (point: typeof selected) => point.completedLaps === 0 ? "Now" : "L" + (car.currentLap + point.completedLaps - 1);
+  return <div className={styles.weather}>
+    <div className={styles.stats}>
+      <span>Now<b>{condition(weather.condition)}</b></span>
+      <span>Track / Air<b>{weather.trackTemperature.toFixed(1)}° / {weather.airTemperature.toFixed(1)}°</b></span>
+      <span>Surface water<b>{percent(weather.trackWetness)}</b></span>
+      <span>Rain expected<b>{firstRain ? lapLabel(firstRain) : "None"}</b></span>
     </div>
-  );
-}
-
-function OpportunityPill({
-  icon: Icon,
-  label,
-  state,
-  value,
-}: {
-  icon: typeof Flag;
-  label: string;
-  state: OpportunityState;
-  value: number;
-}) {
-  return (
-    <span className={`${styles.opportunityPill} ${OPPORTUNITY_CLASS[state]}`}>
-      <Icon size={12} aria-hidden="true" />
-      <span>{label}</span>
-      <strong>{state === "NONE" ? "—" : state}</strong>
-      {value > 0 ? <small>{value.toFixed(1)}s</small> : null}
-    </span>
-  );
-}
-
-function PlanTimeline({ plans, currentLap, totalLaps }: { plans: readonly RaceStrategyPlan[]; currentLap: number; totalLaps: number }) {
-  const [selectedPlanId, setSelectedPlanId] = useState<RaceStrategyPlan["id"]>("A");
-  const selectedPlan = plans.find((plan) => plan.id === selectedPlanId) ?? plans[0];
-  const remainingLaps = Math.max(1, totalLaps - currentLap + 1);
-  return (
-    <section className={styles.planBoard} aria-label="Full race tyre strategy plans">
-      <header>
-        <div><Route aria-hidden="true" size={16} /><span><b>FULL RACE TYRE PLAN</b><small>LIVE FROM LAP {currentLap} TO LAP {totalLaps}</small></span></div>
-        <p>AI-ranked one-stop, two-stop and contingency routes</p>
+    <section className={styles.forecast}>
+      <header><h3>Rain probability</h3>
+        <strong>{lapLabel(selected)} · +{Math.round(selected.minutesAhead)} min · {condition(selected.condition)} · {percent(selected.rainProbability)}</strong>
       </header>
-      <div className={styles.planRows}>
-        {plans.map((plan) => (
-          <button
-            aria-label={`Plan ${plan.id}, ${plan.name}, ${plan.stopCount} stops`}
-            aria-pressed={selectedPlan?.id === plan.id}
-            className={`${styles.planRow} ${selectedPlan?.id === plan.id ? styles.planRowActive : ""}`}
-            key={plan.id}
-            onClick={() => setSelectedPlanId(plan.id)}
-            type="button"
-          >
-            <span className={styles.planIdentity}><strong>PLAN {plan.id}</strong><small>{plan.name}</small></span>
-            <span className={styles.planTrack}>
-              {plan.stints.map((stint) => {
-                const width = ((stint.endLap - stint.startLap + 1) / remainingLaps) * 100;
-                return (
-                  <span
-                    className={styles.planStint}
-                    data-compound={stint.compound}
-                    key={`${plan.id}-${stint.startLap}-${stint.compound}`}
-                    style={{ "--stint-width": `${width}%` } as CSSProperties}
-                    title={`${stint.compound} · laps ${stint.startLap}–${stint.endLap} · projected life ${stint.projectedLifeAtEnd}%`}
-                  >
-                    <b>{stint.compound[0]}</b>
-                    <small>L{stint.startLap}–{stint.endLap}</small>
-                    {stint.pitAtEnd ? <i>BOX L{stint.endLap}</i> : null}
-                  </span>
-                );
-              })}
-            </span>
-            <span className={styles.planOutcome}><strong>{plan.stopCount} STOP{plan.stopCount === 1 ? "" : "S"}</strong><small>{plan.projectedDeltaSeconds === 0 ? "OPTIMAL" : `+${plan.projectedDeltaSeconds.toFixed(1)}s`} · {plan.risk}</small></span>
-          </button>
-        ))}
+      <div className={styles.plot}>
+        <div><span>100%</span><span>50%</span><span>0%</span></div>
+        <div className={styles.bars}>
+          {forecast.map((point) => <i key={point.completedLaps} data-active={point === selected} style={{ height: percent(point.rainProbability) }} />)}
+          <input aria-label="Inspect remaining race forecast" type="range" min={0} max={laps} value={selected.completedLaps}
+            aria-valuetext={lapLabel(selected) + ", " + percent(selected.rainProbability) + " rain"}
+            onChange={(event) => setOffset(Number(event.target.value))} />
+        </div>
       </div>
-      {selectedPlan ? <footer><strong>PLAN {selectedPlan.id}</strong><span>{selectedPlan.rationale}</span></footer> : null}
+      <div className={styles.ticks}>
+        {forecast.filter((point) => point.completedLaps % Math.ceil(laps / 4) === 0 || point.completedLaps === laps).map((point) =>
+          <button type="button" key={point.completedLaps} onClick={() => setOffset(point.completedLaps)}>{lapLabel(point)}</button>)}
+      </div>
+      <small>Estimated lap ends at reference pace · Updated every 10 race seconds</small>
     </section>
-  );
+    <div className={styles.sectors}>{weather.sectors?.map((sector) =>
+      <div key={sector.sector}><b>S{sector.sector}</b> {condition(sector.condition)} <strong>{percent(sector.wetness)} wet</strong>
+        <i><b style={{width: percent(sector.wetness)}} /></i></div>)}</div>
+    <p className={styles.hint}><CloudRain size={18} />{advice}</p>
+  </div>;
 }
 
 export function StrategyIntelligencePanel({
-  snapshot,
-  car,
-  onBox,
-  onStayOut,
-  onClose,
+  initialPage, snapshot, car, paused, pitTarget, onPlayback, onSelectCar, onSetPlan, onBox, onStayOut, onClose,
 }: StrategyIntelligencePanelProps) {
+  const [page, setPage] = useState<(typeof pages)[number]["label"]>(initialPage);
+  const [selectedCall, setSelectedCall] = useState<StrategyScenario["id"] | null>(null);
   const dialogRef = useRef<HTMLElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const driver = DRIVER_BY_ID.get(car.driverId);
   const team = TEAM_BY_ID.get(car.teamId);
   const circuit = circuitById(snapshot.circuitId);
+  const forecast = useRaceForecast(snapshot, car);
+  const rain = forecast.find((point) => point.condition.endsWith("RAIN"));
   const assessment = useMemo(() => calculateStrategyIntelligence({
     raceControl: snapshot.raceControl,
     pitLaneOpen: snapshot.pitLaneOpen,
@@ -321,6 +112,16 @@ export function StrategyIntelligencePanel({
     totalLaps: circuit.totalLaps,
   }, car.carId), [car.carId, circuit.id, circuit.totalLaps, snapshot.cars, snapshot.elapsedTime, snapshot.pitLaneOpen, snapshot.raceControl, snapshot.weather]);
   const recommended = assessment.scenarios.find((scenario) => scenario.recommended)!;
+  const { pitLoss, rejoin, doubleStack, crossover } = assessment.liveStrategy;
+  const possible = assessment.scenarios.filter((scenario) => scenario.feasible);
+  const call = possible.find((scenario) => scenario.id === selectedCall) ?? recommended;
+  const stop = call.id === "BOX_NOW" || call.id === "UNDERCUT";
+  const earlyStop = assessment.scenarios.find((scenario) => scenario.prematureDryStop && scenario.id === "BOX_NOW")?.reasons[0];
+  const pitOpen = snapshot.pitLaneOpen && car.pitStatus === "TRACK";
+  const target = assessment.liveStrategy.battle.targetCarId;
+  const explain = (message: string) => target ? message.replace(target, DRIVER_BY_ID.get(target)?.shortName ?? target) : message;
+  const pending = car.scheduledPitCompound;
+  const remaining = Math.max(1, circuit.totalLaps - car.currentLap + 1);
   const racePlans = useMemo(() => buildRaceStrategyPlans({
     currentLap: car.currentLap,
     totalLaps: circuit.totalLaps,
@@ -331,8 +132,6 @@ export function StrategyIntelligencePanel({
     weather: snapshot.weather,
     raceControl: snapshot.raceControl,
   }), [car.currentLap, car.tyreAgeLaps, car.tyreCompound, car.tyreLife, car.tyreSets, circuit.totalLaps, snapshot.raceControl, snapshot.weather]);
-  const teamColor = team ? `#${team.primaryColor.toString(16).padStart(6, "0")}` : "#7b858f";
-
   useEffect(() => {
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeRef.current?.focus();
@@ -340,7 +139,7 @@ export function StrategyIntelligencePanel({
   }, []);
 
   const executeScenario = (scenario: StrategyScenario) => {
-    if (!scenario.feasible) return;
+    if (!scenario.feasible || car.pitStatus !== "TRACK") return;
     if (scenario.id === "BOX_NOW" || scenario.id === "UNDERCUT") onBox(scenario.compound);
     else onStayOut();
   };
@@ -352,7 +151,7 @@ export function StrategyIntelligencePanel({
       return;
     }
     if (event.key !== "Tab") return;
-    const focusable = [...(dialogRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), [href], [tabindex]:not([tabindex='-1'])") ?? [])];
+    const focusable = [...(dialogRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), summary, [href], [tabindex]:not([tabindex='-1'])") ?? [])];
     if (focusable.length === 0) return;
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
@@ -366,76 +165,97 @@ export function StrategyIntelligencePanel({
   };
 
   return (
-    <div
-      className={styles.backdrop}
-      onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}
-    >
-      <section
-        aria-describedby="strategy-intelligence-summary"
-        aria-labelledby="strategy-intelligence-title"
-        aria-modal="true"
-        className={styles.dialog}
-        onKeyDown={handleKeyDown}
-        ref={dialogRef}
-        role="dialog"
-        style={{ "--team-color": teamColor } as CSSProperties}
-        tabIndex={-1}
-      >
-        <header className={styles.dialogHeader}>
-          <span className={styles.brandIcon} aria-hidden="true"><BrainCircuit size={24} /></span>
-          <div className={styles.titleBlock}>
-            <span>STRATEGY · LIVE RACE PLAN</span>
-            <h2 id="strategy-intelligence-title">{driver?.shortName ?? car.carId.toUpperCase()} Race Strategy</h2>
-            <p id="strategy-intelligence-summary">Three full-race tyre plans plus live tactical calls from traffic, weather and Race Control data.</p>
+    <div className={styles.backdrop} onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section ref={dialogRef} className={styles.panel} role="dialog" aria-modal="true" aria-labelledby="strategy-title" onKeyDown={handleKeyDown}>
+        <header className={styles.heading}>
+          <div><small>{team?.name} / {circuit.shortName} · LAP {car.currentLap}/{circuit.totalLaps}</small>
+            <h2 id="strategy-title">Race strategy</h2></div>
+          <div className={styles.switcher}>
+            {playerCarIdsFor(snapshot.playerTeamId).map((id) => {
+              const entry = snapshot.cars.find((candidate) => candidate.carId === id);
+              return <button key={id} aria-pressed={id === car.carId} disabled={!entry || entry.finished || entry.incidentStatus === "RETIRED"}
+                onClick={() => { setSelectedCall(null); onSelectCar(id); }} type="button">
+                {DRIVER_BY_ID.get(id)?.shortName} · P{entry?.racePosition}
+              </button>;
+            })}
           </div>
-          <div className={styles.sessionMeta}>
-            <span>LAP <b>{car.currentLap}/{circuit.totalLaps}</b></span>
-            <span>RUNNING <b>P{car.racePosition}</b></span>
-            <span>CONTROL <b>{snapshot.raceControl.replace("_", " ")}</b></span>
-          </div>
-          <button aria-label="Close strategy intelligence" className={styles.closeButton} onClick={onClose} ref={closeRef} title="Close" type="button"><X size={20} /></button>
+          <button onClick={onPlayback} aria-label={paused ? "Resume race" : "Pause race"} type="button">
+            {paused ? <Play size={16} /> : <Pause size={16} />}{paused ? "Resume" : "Pause"}
+          </button>
+          <button ref={closeRef} onClick={onClose} aria-label="Close strategy intelligence" type="button"><X size={19} /></button>
         </header>
-
-        <div className={styles.recommendationBanner} aria-live="polite">
-          <span className={styles.trophyOrb} aria-hidden="true"><Trophy size={20} /></span>
-          <div>
-            <span>PIT WALL RECOMMENDATION</span>
-            <strong>{recommended.label.toUpperCase()}</strong>
-            <small>{recommended.reasons[0]}</small>
-          </div>
-          <TyreBadge compound={recommended.compound} size="large" title={`Recommended ${recommended.compound} tyre`} />
-          <div className={styles.recommendationMetric}><span>PROJECTED</span><strong>{formatProjectedTime(recommended.projectedRemainingTimeSeconds)}</strong><small>remaining</small></div>
-          <div className={styles.recommendationMetric}><span>FINISH</span><strong>P{recommended.predictedFinishPosition}</strong><small>model</small></div>
-          <div className={styles.confidenceDial} style={{ "--confidence": `${recommended.confidence * 360}deg` } as CSSProperties}>
-            <span><b>{Math.round(recommended.confidence * 100)}</b><small>%</small></span>
-          </div>
-          <button className={styles.primaryAction} onClick={() => executeScenario(recommended)} type="button">EXECUTE CALL</button>
+        <nav aria-label="Strategy views">
+          {pages.map(({label, icon: Icon}) => <button key={label} aria-pressed={page === label} onClick={() => setPage(label)} type="button"><Icon size={16} />{label}</button>)}
+          <span>{snapshot.raceControl.replaceAll("_", " ")} · {snapshot.pitLaneOpen ? "PIT OPEN" : "PIT CLOSED"}</span>
+        </nav>
+        <div className={styles.body} key={page}>
+          {page === "Decision" && <>
+            <section className={styles.call}>
+              <div>
+                <small>{call.recommended ? "Pit wall recommendation" : "Selected alternative"} · {percent(call.confidence)} confidence</small>
+                <h3>{call.label}{stop && " · " + call.compound}</h3>
+                <p>{earlyStop ?? explain(call.reasons[0])}</p>
+              </div>
+              <button className={styles.primary} disabled={car.pitStatus !== "TRACK" || (stop && !pitOpen)} onClick={() => executeScenario(call)} type="button">
+                {car.pitStatus !== "TRACK" ? "In pits" : stop ? "Box for " + call.compound : pending ? "Cancel pit stop" : "Stay out"} <ArrowRight size={16} />
+              </button>
+            </section>
+            <div className={styles.stats}>
+              <span>Current tyre<b><TyreBadge size="small" compound={car.tyreCompound} /> {Math.round(car.tyreLife)}% · {Math.floor(car.tyreAgeLaps)}L</b></span>
+              <span>Pit loss now<b>{pitLoss.available ? pitLoss.expectedSeconds.toFixed(1) + "s" : "Closed"}</b></span>
+              <span>Rejoin if pitting<b>{pitLoss.available ? "P" + rejoin.position + " · " + rejoin.trafficLevel.toLowerCase() + " traffic" : "Unavailable"}</b></span>
+              <span>Next stop<b>{pending ? "Box · " + pending : pitTarget ? "L" + pitTarget.lap + " → " + pitTarget.compound : "No target"}</b></span>
+            </div>
+            {doubleStack.risk !== "NONE" && <p className={styles.warning}>Teammate in the pit window · potential queue +{doubleStack.queueDelaySeconds.toFixed(1)}s</p>}
+            {possible.length > 1 ? <>
+              <header className={styles.subhead}><h3>Compare calls</h3><small>Projected finish · gap to fastest</small></header>
+              <div className={styles.choices}>
+                {possible.map((option) => <button key={option.id} type="button" aria-pressed={option.id === call.id} onClick={() => setSelectedCall(option.id)}>
+                  <TyreBadge compound={option.compound} size="small" />
+                  <strong>{option.label}</strong>
+                  <span>{option.recommended ? "Best estimate" : "+" + option.projectedFinishTimeDeltaSeconds.toFixed(1) + "s"}</span>
+                  <span>P{option.predictedFinishPosition}</span>
+                  <small>Tyre risk · {option.tyreRisk.level}</small>
+                </button>)}
+              </div>
+            </> : <div className={styles.next}>
+              <button type="button" onClick={() => setPage("Tyre plans")}>
+                <Route size={18} />
+                <span><small>Tyre plans</small>
+                  {pitTarget ? `Plan ${pitTarget.planId} · ${pitTarget.lap > car.currentLap ? (pitTarget.lap - car.currentLap) + (pitTarget.lap === car.currentLap + 1 ? " lap to stop" : " laps to stop") : "Pit window due"}` : "Review remaining stints"}
+                </span><ArrowRight size={16} />
+              </button>
+              <button type="button" onClick={() => setPage("Weather")}>
+                <CloudRain size={18} />
+                <span><small>Forecast</small>
+                  {rain ? rain.completedLaps === 0 ? "Rain on track" : `Rain around L${car.currentLap + rain.completedLaps - 1} · +${Math.round(rain.minutesAhead)} min` : "No rain expected"}
+                </span><ArrowRight size={16} />
+              </button>
+            </div>}
+            <details className={styles.details}>
+              <summary>Risk and timing · {call.label}</summary>
+              <p>Tyres · {call.tyreRisk.reason}</p><p>Temperature · {call.thermalRisk.reason}</p>
+              {call.reasons.slice(earlyStop ? 0 : 1).map((message) => <p key={message}>{explain(message)}</p>)}
+              <p>Projected finish · P{call.predictedFinishPosition}</p>
+              <p>Projected time remaining · {Math.floor(call.projectedRemainingTimeSeconds / 60)} min {Math.floor(call.projectedRemainingTimeSeconds % 60)} sec</p>
+            </details>
+          </>}
+          {page === "Tyre plans" && <>
+            <header className={styles.subhead}><h3>{driver?.shortName} · {remaining} laps including this lap</h3>
+              <small>{pitTarget ? `Current target · Plan ${pitTarget.planId} · L${pitTarget.lap} → ${pitTarget.compound}` : "No scheduled target"}</small></header>
+            {racePlans.map((plan) => <article key={plan.id} className={styles.plan}>
+              <header><strong>Plan {plan.id}</strong><small>{plan.stopCount} {plan.stopCount === 1 ? "stop" : "stops"} · {plan.risk} risk</small>
+                <b>{plan.recommended ? "Best estimate" : "+" + plan.projectedDeltaSeconds.toFixed(1) + "s"}</b></header>
+              <StintTrack plan={plan} />
+              <p>{plan.rationale}</p>
+              <button type="button" disabled={!pitOpen || !!pending} onClick={() => onSetPlan(plan)}>Use plan {plan.id} <ArrowRight size={16} /></button>
+            </article>)}
+            <p className={styles.hint}>{pending ? "A pit call is pending. Cancel it before changing targets." : "Plans update with tyre wear. Applying a plan pins its pit targets to your controls. Call each stop manually."}</p>
+          </>}
+          {page === "Weather" && <RaceOutlook forecast={forecast} snapshot={snapshot} car={car} advice={crossover.reason} />}
         </div>
-
-        <PlanTimeline currentLap={car.currentLap} plans={racePlans} totalLaps={circuit.totalLaps} />
-
-        {/*
-         * The recommended call gets the full card; the alternatives collapse into
-         * comparison rows. Four equal cards gave the same visual weight to one
-         * actionable call and three that read "N/A · UNAVAILABLE", which buried
-         * the decision the panel exists to support.
-         */}
-        <div className={styles.scenarioLayout}>
-          <ScenarioCard onExecute={executeScenario} scenario={recommended} />
-          <div className={styles.alternativeList} aria-label="Alternative strategy calls">
-            {assessment.scenarios
-              .filter((scenario) => scenario.id !== recommended.id)
-              .map((scenario) => (
-                <AlternativeRow key={scenario.id} onExecute={executeScenario} recommended={recommended} scenario={scenario} />
-              ))}
-          </div>
-        </div>
-
-        <footer className={styles.dialogFooter}>
-          <span><CircleAlert size={13} aria-hidden="true" /> Projections update with live race state; confidence is model certainty, not a guaranteed result.</span>
-          <span><BrainCircuit size={13} aria-hidden="true" /> {circuit.shortName} TELEMETRY · SPATIAL WEATHER · LIVE TRAFFIC</span>
-          <button onClick={onClose} type="button">RETURN TO PIT WALL</button>
-        </footer>
+        <footer><span>{driver?.name} · {paused ? "Paused" : "Live"} · {condition(snapshot.weather.condition)}</span>
+          <button type="button" onClick={onClose}>Return to pit wall</button></footer>
       </section>
     </div>
   );

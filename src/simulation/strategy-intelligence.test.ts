@@ -169,6 +169,7 @@ describe("strategy intelligence 3.0", () => {
 
     expect(assessment.recommendedScenarioId).toBe("STAY_OUT");
     expect(stayOut.projectedRemainingTimeSeconds).toBeLessThan(box.projectedRemainingTimeSeconds);
+    expect(box.prematureDryStop).toBe(true);
     expect(box.reasons[0]).toMatch(/early dry stop/i);
   });
 

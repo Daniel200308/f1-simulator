@@ -142,7 +142,7 @@
 
 .eventBody > small { display: block; margin-top: 5px; color: #71858f; font: 800 8px/1 var(--font-mono); letter-spacing: .04em; }
 
-.empty { min-height: 120px; display: grid; place-items: center; align-content: center; gap: 7px; padding: 16px; color: #6e858e; text-align: center; }
+.empty { height: 100%; display: grid; place-items: center; align-content: center; gap: 7px; padding: 6px; color: #9baec1; text-align: center; }
 .empty strong { color: #b8cbd0; font: 900 10px/1 var(--font-mono); letter-spacing: .08em; }
 .empty span { font: 800 8px/1.3 var(--font-mono); letter-spacing: .03em; }
 

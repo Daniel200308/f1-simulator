@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { createTrackViewport, distanceToCenterline, projectTrackPoint, toTrackWorld } from "@/components/race/track-viewport";
+import { createTrackViewport, distanceToCenterline, driverLabelOffsets, projectTrackPoint, toTrackWorld } from "@/components/race/track-viewport";
 import { pointAtDistance, SILVERSTONE_CIRCUIT } from "@/simulation/track";
 
 describe("track viewport", () => {
@@ -29,5 +29,17 @@ describe("track viewport", () => {
       const carPoint = projectTrackPoint(pointAtDistance(distance), viewport);
       expect(distanceToCenterline(carPoint, projectedCenterline)).toBeLessThan(0.000001);
     }
+  });
+});
+
+describe("race map driver labels", () => {
+  it("keeps both priority codes visible on opposite sides of a close pack", () => {
+    const pack = [80, 83, 86, 130].map((x) => ({ x, y: 50 }));
+    expect(driverLabelOffsets(pack, 100)).toEqual([-12, 24, null, -12]);
+  });
+
+  it("places codes inside the map and away from the cars", () => {
+    expect(driverLabelOffsets([{ x: 50, y: 15 }, { x: 120, y: 85 }], 100)).toEqual([24, -12]);
+    expect(driverLabelOffsets([{ x: 50, y: 50 }, { x: 50, y: 30 }], 100)).toEqual([24, -12]);
   });
 });

@@ -4,9 +4,10 @@ import { memo, useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import {
   ArrowDownToLine,
-  Clock3,
   Flag,
+  Gauge,
   HardDrive,
+  ListFilter,
   Menu,
   Pause,
   Play,
@@ -15,7 +16,6 @@ import {
   SkipForward,
   Snowflake,
   Target,
-  Thermometer,
   TimerReset,
   Trophy,
   X,
@@ -34,6 +34,7 @@ import { circuitById, SILVERSTONE_CIRCUIT } from "@/simulation/track";
 import { raceStartTyreInventory } from "@/simulation/tyre-allocation";
 import {
   liveQualifyingClassification,
+  qualifyingCarProgress,
   qualifyingCutPosition,
   qualifyingDisplayStatus,
   qualifyingReleaseForecast,
@@ -49,13 +50,13 @@ import styles from "./qualifying-race-view.module.css";
 
 const OUT_LAP_MODES: readonly { mode: QualifyingOutLapMode; label: string; compact: string; hint: string }[] = [
   { mode: "SLOW", label: "Gentle", compact: "GENTLE", hint: "Protect the tyre, with a cold-tyre risk" },
-  { mode: "BALANCED", label: "Balanced", compact: "BALANCE", hint: "Target the normal tyre preparation window" },
+  { mode: "BALANCED", label: "Balanced", compact: "BALANCED", hint: "Target the normal tyre preparation window" },
   { mode: "FAST", label: "Aggressive Warm-up", compact: "WARM-UP", hint: "Heat the tyre quickly at higher overheating and traffic risk" },
 ];
 const ATTACK_MODES: readonly { mode: QualifyingAttackMode; label: string; compact: string; hint: string }[] = [
   { mode: "SAFE", label: "Safe", compact: "SAFE", hint: "Leave margin for traffic and track limits" },
   { mode: "NORMAL", label: "Push", compact: "PUSH", hint: "Commit to the reference qualifying lap" },
-  { mode: "ATTACK", label: "Attack", compact: "ATK", hint: "Trade consistency for lap time" },
+  { mode: "ATTACK", label: "Attack", compact: "ATTACK", hint: "Trade consistency for lap time" },
   { mode: "MAXIMUM", label: "Maximum", compact: "MAX", hint: "Maximum pace with the highest lock-up and deletion risk" },
 ];
 const QUALIFYING_SPEEDS: readonly QualifyingSimulationSpeed[] = [1, 2, 4, 8, 16];
@@ -129,10 +130,9 @@ function QualifyingSystemTools({ onReset, onOpenSave, onOpenChampionship, onOpen
 
   return (
     <div className={styles.utilityStack} ref={rootRef}>
-      <button aria-label="Return to team selection" className={`reset-button reset-button--icon ${styles.utilityReset}`} onClick={onReset} title="Reset race weekend" type="button"><RotateCcw aria-hidden="true" size={16} /></button>
+      <button aria-label="Return to team selection" className={styles.utilityReset} onClick={onReset} title="Reset race weekend" type="button"><RotateCcw aria-hidden="true" size={16} /></button>
       <button aria-controls="qualifying-system-tools" aria-expanded={open} aria-label={open ? "Close system tools" : "Open system tools"} className={styles.utilityToggle} onClick={() => setOpen((current) => !current)} title={open ? "Close save, season and settings" : "Open save, season and settings"} type="button">
         {open ? <X aria-hidden="true" size={16} /> : <Menu aria-hidden="true" size={16} />}
-        <span>TOOLS</span>
       </button>
       {open && <div aria-label="System tools" className={styles.utilityPanel} id="qualifying-system-tools" role="group">
         <button disabled={!saveReady} onClick={() => runAction(onOpenSave)} title="Save and restore" type="button"><HardDrive aria-hidden="true" size={17} /><span>SAVE<small>LOCAL STATE</small></span></button>
@@ -150,33 +150,36 @@ function QualifyingTopbar({ state, onStart, onSpeedChange, onPause, onReset, onS
   const carsOnTrack = Object.values(live.cars).filter((car) => car.phase !== "GARAGE").length;
   const chequered = live.status === "CHECKERED";
   const flagLabel = live.status === "READY" ? "PIT OPEN" : chequered ? "CHEQUERED" : "GREEN";
-  const controlHeadline = chequered ? "CHEQUERED FLAG" : cut ? `ELIMINATION LINE · P${cut}` : "POLE POSITION SHOOTOUT";
-  const controlDetail = chequered
-    ? "FLYING LAPS ALREADY STARTED MAY BE COMPLETED"
-    : live.status === "READY"
-      ? `${live.session} ready · pit exit open`
-      : `${carsOnTrack} cars circulating · pit exit open`;
+  const benchmark = liveQualifyingClassification(state)[(cut ?? 1) - 1];
   return (
-    <header className={`topbar topbar--telemetry ${styles.topbar}`} aria-label={`${live.session} qualifying header`}>
-      <div className="brand-block brand-block--signal"><div className="brand-copy"><strong>PROJECT PITWALL</strong><small>{circuit.shortName} QUALIFYING</small></div></div>
-      <div className={`broadcast-strip broadcast-strip--iconic ${styles.broadcast}`}>
-        <section aria-label={`${live.session} qualifying session`} className={`broadcast-session session-copy-panel ${styles.sessionOnly}`}><div className="hud-stat-copy"><strong>{live.session}</strong></div></section>
-        <section
-          aria-label={chequered ? "Chequered flag" : flagLabel}
-          aria-live="polite"
-          className={`broadcast-status track-flag-panel condition--${chequered ? "chequered" : "green"} status--${chequered ? "chequered" : "green"} ${chequered ? "is-chequered" : ""}`}
-        >
-          <div className="hud-stat-copy"><strong>{flagLabel}</strong><small>{chequered ? "FLYING LAPS COMPLETE" : `${carsOnTrack} CARS ON TRACK`}</small></div>
-        </section>
-        <section className={styles.timerPanel} aria-label={`${formatClock(live.remainingSeconds)} remaining`}><Clock3 aria-hidden="true" size={27} /><span><small>SESSION TIME</small><strong>{formatClock(live.remainingSeconds)}</strong></span><i><b style={{ width: `${(live.remainingSeconds / live.durationSeconds) * 100}%` }} /></i></section>
-        <section aria-live="polite" className={`broadcast-control-message flag--${chequered ? "chequered" : "green"} ${styles.controlMessage}`}><div className="control-message-meta"><span>FIA QUALIFYING CONTROL</span></div><strong className="control-message-title" title={controlHeadline}>{controlHeadline}</strong><p className="control-message-detail" title={controlDetail}>{controlDetail}</p></section>
+    <header className={styles.topbar} aria-label={`${live.session} qualifying header`}>
+      <div className={styles.brand}>
+        <strong>{live.session}</strong>
+        <span><small>PROJECT PITWALL</small><b>{circuit.shortName} <em>Qualifying</em></b></span>
       </div>
-      <nav className={`transport transport--iconic ${styles.transport}`} aria-label="Qualifying playback controls">
+      <div className={styles.broadcast}>
+        <section className={styles.timerPanel} aria-label={`${formatClock(live.remainingSeconds)} remaining`}>
+          <small>{live.paused ? "Paused" : "Time left"}</small>
+          <strong>{formatClock(live.remainingSeconds)}</strong>
+          <i style={{ width: `${(live.remainingSeconds / live.durationSeconds) * 100}%` }} />
+        </section>
+        <section className={styles.flag} data-chequered={chequered} aria-live="polite">
+          <strong><Flag size={15} fill="currentColor" aria-hidden="true" />{flagLabel}</strong>
+          <small>{carsOnTrack} on track</small>
+        </section>
+        <section className={styles.benchmark}>
+          <small>{cut ? `Cut-off · P${cut}` : "Pole time"}</small>
+          <strong>{formatLapTime(benchmark?.bestLapSeconds ?? null, "No time")}</strong>
+        </section>
+      </div>
+      <nav className={styles.transport} aria-label="Qualifying playback controls">
         {live.status === "READY"
           ? <button className={styles.startButton} onClick={onStart} type="button"><Play aria-hidden="true" fill="currentColor" size={18} />START {live.session}</button>
           : <button aria-label={live.paused ? "Resume qualifying" : "Pause qualifying"} aria-pressed={live.paused} className={styles.pauseButton} onClick={onPause} title={live.paused ? "Resume qualifying" : "Pause qualifying"} type="button">{live.paused ? <Play aria-hidden="true" fill="currentColor" size={15} /> : <Pause aria-hidden="true" fill="currentColor" size={15} />}</button>}
-        <div className="speed-selector" role="group" aria-label="Simulation speed"><span className="speed-selector-label"><Zap size={13} aria-hidden="true" /> SIM RATE</span><div className="speed-buttons speed-rail"><i className="speed-rail-line" aria-hidden="true" />{QUALIFYING_SPEEDS.map((speed) => <button aria-label={`Set simulation speed to ${speed} times`} aria-pressed={live.speed === speed} className={`speed-step ${live.speed === speed ? "is-active" : ""}`} key={speed} onClick={() => onSpeedChange(speed)} type="button"><i className="speed-pip" aria-hidden="true" /><span>{speed}×</span></button>)}</div></div>
-        <button className={styles.skipButton} onClick={onSkipSession} title={`Simulate the remainder of ${live.session}`} type="button"><SkipForward aria-hidden="true" size={15} />SKIP {live.session}</button>
+        <div className={styles.speeds} role="group" aria-label="Simulation speed">
+          {QUALIFYING_SPEEDS.map((speed) => <button aria-label={`Set simulation speed to ${speed} times`} aria-pressed={live.speed === speed} key={speed} onClick={() => onSpeedChange(speed)} type="button">{speed}×</button>)}
+        </div>
+        <button className={styles.skipButton} onClick={onSkipSession} title={`Simulate the remainder of ${live.session}`} type="button"><SkipForward aria-hidden="true" size={15} />Skip {live.session}</button>
         <QualifyingSystemTools onOpenChampionship={onOpenChampionship} onOpenPreferences={onOpenPreferences} onOpenSave={onOpenSave} onReset={onReset} pendingGridPenaltyPlaces={pendingGridPenaltyPlaces} saveReady={saveReady} />
       </nav>
     </header>
@@ -223,11 +226,15 @@ function TowerSectorTimes({ car }: { car: QualifyingCarState }) {
 
 function QualifyingTower({ state, playerCars, onSelectCar }: { state: WeekendState; playerCars: readonly string[]; onSelectCar: (carId: string) => void }) {
   const live = state.qualifyingLive!;
+  const [expanded, setExpanded] = useState(live.session === "Q3");
   const entries = liveQualifyingClassification(state);
   const cut = qualifyingCutPosition(state);
-  return <aside className={styles.tower} aria-label="Qualifying leaderboard">
+  return <aside className={styles.tower} aria-label="Qualifying leaderboard" data-expanded={expanded}>
+    <button type="button" className={styles.towerToggle} aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>
+      <span>Live timing</span><span><ListFilter size={15} aria-hidden="true" />Sectors</span>
+    </button>
     <div aria-label="Qualifying leaderboard columns" className={styles.towerHead}><span aria-hidden="true" /><span>Driver</span><span><abbr title="Tyre compound">Tyre</abbr></span><span>Gap</span><span>Best</span></div>
-    <div className={styles.towerRows}>
+    <div className={styles.towerRows} style={{ "--entries": entries.length } as CSSProperties}>
       {entries.map((entry) => {
         const driver = DRIVER_BY_ID.get(entry.carId)!;
         const car = live.cars[entry.carId];
@@ -241,11 +248,14 @@ function QualifyingTower({ state, playerCars, onSelectCar }: { state: WeekendSta
           data-car-id={entry.carId}
           data-driver-code={driver.shortName}
           data-cut-line={entry.position === cut}
+          data-below-cut={cut !== null && entry.position > cut}
+          data-phase={car.phase}
+          title={`${driver.name} · ${status} · Last lap ${formatLapTime(car.lastLapSeconds)}`}
           data-eliminated={eliminationLocked}
           data-player={player}
           key={entry.carId}
           onClick={() => player && onSelectCar(entry.carId)}
-          onKeyDown={(event) => { if (player && (event.key === "Enter" || event.key === " ")) onSelectCar(entry.carId); }}
+          onKeyDown={(event) => { if (player && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onSelectCar(entry.carId); } }}
           role={player ? "button" : undefined}
           style={{ "--team-tone": teamTone(entry.carId) } as CSSProperties}
           tabIndex={player ? 0 : undefined}
@@ -253,10 +263,9 @@ function QualifyingTower({ state, playerCars, onSelectCar }: { state: WeekendSta
           <b className={styles.position}>{entry.position}</b>
           <span className={styles.driverCell}><i /><strong title={driver.name}>{driver.shortName}</strong></span>
           <span className={styles.towerTyre}><TyreBadge compound={car.selectedCompound} size="small" title={`${car.selectedCompound} tyre`} /></span>
-          <span className={styles.intervalCell}><strong>{noTime ? "—" : entry.position === 1 ? "—" : `+${entry.gapSeconds?.toFixed(3)}`}</strong><small>{status}</small></span>
+          <span className={styles.intervalCell}><strong data-no-time={noTime}>{noTime ? status : entry.position === 1 ? "Leader" : `+${entry.gapSeconds?.toFixed(3)}`}</strong>{!noTime && <small>{status}</small>}</span>
           <span className={styles.lapTimeCell}><strong data-tone={car.timing.currentSectorTones.find((tone) => tone === "PURPLE" || tone === "GREEN") ?? "NEUTRAL"}>{entry.bestLapSeconds === null ? "—:—.---" : formatLapTime(entry.bestLapSeconds)}</strong><small>{car.lastLapSeconds === null ? "NO LAP" : formatLapTime(car.lastLapSeconds)}</small></span>
           <TowerSectorTimes car={car} />
-          {entry.position === cut && <span className={styles.cutLineLabel}>TOP {cut} ADVANCE</span>}
         </div>;
       })}
     </div>
@@ -303,7 +312,7 @@ function TyreTelemetry({ car }: { car: QualifyingCarState }) {
     ["RR", "Rear Right", car.tyreTemperatures.rearRight],
   ] as const;
   return <section className={styles.tyreTelemetry} aria-label="Live tyre temperatures">
-    <header><Thermometer aria-hidden="true" size={12} /><span>TYRE TEMPERATURES</span></header>
+    <header>Tyre temperatures</header>
     <div>
       {tyres.map(([label, name, temperature]) => {
         const tone = tyreTemperatureTone(temperature);
@@ -330,7 +339,7 @@ function TyreTelemetry({ car }: { car: QualifyingCarState }) {
 }
 
 function ControlSection({ children, title, value, control, priority = false }: { children: ReactNode; title: string; value: string; control: string; priority?: boolean }) {
-  return <section className={styles.controlSection} data-control={control} data-priority={priority}><header><span className="formula-title">{title}</span><b title={value}>{value}</b></header>{children}</section>;
+  return <section className={styles.controlSection} data-control={control} data-priority={priority}><header><span className={styles.controlLabel}>{title}</span><b title={value}>{value}</b></header>{children}</section>;
 }
 
 function QualifyingCommandDock({
@@ -361,12 +370,13 @@ function QualifyingCommandDock({
   const car = live.cars[carId];
   const driver = DRIVER_BY_ID.get(carId)!;
   const entry = liveQualifyingClassification(state).find((candidate) => candidate.carId === carId);
-  const forecast = qualifyingReleaseForecast(state, carId);
+  const forecast = car.phase === "GARAGE" ? qualifyingReleaseForecast(state, carId) : null;
   const status = broadcastLapStatus(car);
   const selectedTyreSet = car.selectedTyreSetId ? state.tyreInventory[carId]?.find((set) => set.id === car.selectedTyreSetId) : null;
-  const selectedTyreOption = selectedTyreSet ? raceStartTyreInventory(carId, state.tyreInventory).find((set) => set.id === selectedTyreSet.id) : null;
+  const inventory = raceStartTyreInventory(carId, state.tyreInventory);
+  const selectedTyreOption = selectedTyreSet ? inventory.find((set) => set.id === selectedTyreSet.id) : null;
   const hasValidTyreSet = Boolean(selectedTyreSet && (selectedTyreSet.status === "NEW" || selectedTyreSet.status === "USED"));
-  const displayedTyreSets = (compound: TyreCompound) => raceStartTyreInventory(carId, state.tyreInventory)
+  const displayedTyreSets = (compound: TyreCompound) => inventory
     .filter((set) => set.compound === compound && (set.status === "NEW" || set.status === "USED" || set.id === car.selectedTyreSetId));
   const compactTyreOptions = QUALIFYING_COMPOUNDS.map((compound) => {
     const sets = displayedTyreSets(compound);
@@ -387,21 +397,12 @@ function QualifyingCommandDock({
   // the pit-wall control remains available until the clock reaches zero.
   const canRelease = car.phase === "GARAGE" && live.status === "RUNNING" && hasValidTyreSet;
   const releaseRisk = !forecast?.canFinishBeforeChequered ? "TIME" : !forecast.mergeSafe ? "TRAFFIC" : "CLEAR";
-  const speedProgress = `${Math.round(Math.max(0, Math.min(1, car.currentSpeedKph / 340)) * 300)}deg`;
-  const releaseStatus = canRelease
-    ? releaseRisk === "TIME" ? "FINAL SHOT" : releaseRisk === "TRAFFIC" ? "BUSY" : `${forecast?.expectedGapSeconds.toFixed(1)}s`
-    : !hasValidTyreSet && car.phase === "GARAGE"
-      ? "TYRE"
-      : car.phase === "GARAGE" && forecast && !forecast.mergeSafe
-        ? "BLOCKED"
-        : car.phase === "GARAGE" ? "GARAGE" : "TRACK";
-  const releaseHint = canRelease
-    ? releaseRisk === "TIME" ? "LINE AT RISK" : releaseRisk === "TRAFFIC" ? "TRAFFIC AHEAD" : "WINDOW CLEAR"
-    : !hasValidTyreSet && car.phase === "GARAGE"
-      ? "SELECT TYRE"
-      : car.phase === "GARAGE" && forecast && !forecast.mergeSafe
-        ? "FLYING CAR"
-        : car.phase === "GARAGE" ? "AWAIT SESSION" : "CAR RELEASED";
+  const speedProgress = `${Math.min(100, Math.max(0, car.currentSpeedKph / 340 * 100))}%`;
+  const releaseHint = live.status === "CHECKERED" ? "PIT CLOSED"
+    : !hasValidTyreSet ? "SELECT TYRE"
+    : live.status === "READY" ? "AWAIT SESSION"
+    : releaseRisk === "TIME" ? "LINE AT RISK"
+    : releaseRisk === "TRAFFIC" ? "TRAFFIC AHEAD" : "WINDOW CLEAR";
   return <aside className={styles.controlRail} aria-label="Qualifying driver control" data-car-id={carId} data-lap-status={status} data-selected-tyre-set={car.selectedTyreSetId ?? ""} style={{ "--team-color": teamTone(carId) } as CSSProperties}>
     <nav className={styles.driverTabs} aria-label="Player driver selection">
       {playerCars.map((candidateId) => {
@@ -412,45 +413,42 @@ function QualifyingCommandDock({
       })}
     </nav>
 
-    <section className={styles.driverTelemetry}>
-      <span className={styles.driverIdentity}><b>{entry ? `P${entry.position}` : "NC"}</b><span><strong>{driver.shortName}</strong><small>#{driver.number} · {driver.name}</small></span></span>
-      <span className={styles.phaseBeacon} data-phase={car.phase}><i />{status}</span>
+    <section className={styles.driverTelemetry} key={carId}>
+      <header className={styles.driverIdentity}>
+        <b>{entry ? `P${entry.position}` : "NC"}</b>
+        <strong>{driver.name} <small>#{driver.number}</small></strong>
+        <span className={styles.phaseBeacon} data-phase={car.phase}>{status}</span>
+      </header>
       <div className={styles.liveDials}>
-        <section
-          aria-label={`Live speed ${Math.round(car.currentSpeedKph)} kilometres per hour`}
-          aria-valuemax={340}
-          aria-valuemin={0}
-          aria-valuenow={Math.round(car.currentSpeedKph)}
-          className={styles.speedInstrument}
-          data-speed-gauge="true"
-          role="meter"
-          style={{ "--speed-progress": speedProgress } as CSSProperties}
-        >
-          <span className={styles.speedRing}>
-            <strong>{Math.round(car.currentSpeedKph)}</strong>
-            <small>KM/H</small>
-          </span>
-          <span className={styles.trafficReadout}><TimerReset aria-hidden="true" size={11} /><small>TRAFFIC</small><strong className={styles[`traffic${car.trafficLevel}`]}>{car.trafficLevel}</strong><em>{forecast ? `${forecast.expectedGapSeconds.toFixed(1)}s` : "—"}</em></span>
-        </section>
+        <div className={styles.readouts}>
+          <section
+            aria-label={`Live speed ${Math.round(car.currentSpeedKph)} kilometres per hour`}
+            aria-valuemax={340}
+            aria-valuemin={0}
+            aria-valuenow={Math.round(car.currentSpeedKph)}
+            className={styles.speedInstrument}
+            data-speed-gauge="true"
+            role="meter"
+          >
+            <small><Gauge size={14} aria-hidden="true" /> Speed</small>
+            <strong>{Math.round(car.currentSpeedKph)} <small>km/h</small></strong>
+            <i><b style={{ width: speedProgress }} /></i>
+          </section>
+          <span><small><Zap size={13} aria-hidden="true" /> Energy</small><b>{Math.round(car.energyPercent)}%</b></span>
+          <span data-traffic={car.trafficLevel}><small><TimerReset size={13} aria-hidden="true" /> Traffic</small><b>{car.trafficLevel}</b></span>
+        </div>
         <TyreTelemetry car={car} />
+      </div>
+      <div className={styles.lapStrip} aria-label="Driver lap timing">
+        <span><small>Best lap</small><strong>{formatLapTime(car.bestLapSeconds, "—:—.---")}</strong></span>
+        <TowerSectorTimes car={car} />
+        <i style={{ width: car.phase === "GARAGE" ? 0 : `${100 * qualifyingCarProgress(car)}%` }} />
       </div>
       {car.trafficDecisionMessage && <p className={styles.trafficDecision} data-decision={car.trafficDecisionState}><b>{car.trafficDecisionState}</b><span>{car.trafficDecisionMessage}</span></p>}
     </section>
 
     <div className={styles.controlStack}>
-      <div className={styles.controlCore}>
-        <ControlSection control="release" priority={car.phase === "GARAGE"} title="PIT RELEASE" value={releaseStatus}><div aria-label={`${driver.shortName} pit release controls`} className={`${styles.orbOptions} ${styles.releaseOptions}`} role="group">
-          <button aria-label={`${driver.shortName} Release Now`} data-ready={canRelease} data-risk={releaseRisk} disabled={!canRelease} onClick={() => onRelease(carId)} title="Release the car into the current track window" type="button"><i><Play aria-hidden="true" fill="currentColor" size={17} /></i><span><strong>RELEASE</strong><small>{releaseHint}</small></span></button>
-        </div></ControlSection>
-        <ControlSection control="out-lap" priority={car.phase === "OUT_LAP"} title="OUT LAP PACE" value={car.outLapMode}><div className={styles.segmentOptions}>{OUT_LAP_MODES.map((option) => <button aria-label={`${driver.shortName} set out lap pace ${option.label}`} aria-pressed={car.outLapMode === option.mode} disabled={car.phase === "PUSH_LAP"} key={option.mode} onClick={() => onOutLapModeChange(carId, option.mode)} title={option.hint} type="button"><span>{option.compact}</span></button>)}</div></ControlSection>
-        <ControlSection control="attack" priority={car.phase === "PUSH_LAP"} title="FLYING ATTACK" value={car.attackMode}><div className={styles.segmentOptions}>{ATTACK_MODES.map((option) => <button aria-label={`${driver.shortName} set flying lap attack ${option.label}`} aria-pressed={car.attackMode === option.mode} disabled={car.phase === "PUSH_LAP"} key={option.mode} onClick={() => onAttackModeChange(carId, option.mode)} title={option.hint} type="button"><span>{option.compact}</span></button>)}</div></ControlSection>
-        <ControlSection control="lap-action" priority={car.phase !== "GARAGE"} title="LAP ACTION" value={status}><div aria-label={`${driver.shortName} lap actions`} className={styles.orbOptions} role="group">
-          <button aria-label={`${driver.shortName} Abort Lap`} disabled={car.phase !== "PUSH_LAP"} onClick={() => onAbortLap(carId)} title="Abort this flying lap" type="button"><i><Target aria-hidden="true" size={16} /></i><span>Abort</span></button>
-          <button aria-label={`${driver.shortName} In Lap`} disabled={car.phase !== "PUSH_LAP" && car.phase !== "OUT_LAP"} onClick={() => onCoolDown(carId)} title="Give up this attempt and recover on an in lap" type="button"><i><Snowflake aria-hidden="true" size={16} /></i><span>In Lap</span></button>
-          <button aria-label={`${driver.shortName} Return to Pits`} disabled={car.phase !== "OUT_LAP" && car.phase !== "IN_LAP"} onClick={() => onReturnToPits(carId)} title="Return to the garage" type="button"><i><ArrowDownToLine aria-hidden="true" size={16} /></i><span>Return</span></button>
-        </div></ControlSection>
-      </div>
-      <ControlSection control="tyres" priority={car.phase === "GARAGE"} title="TYRE SELECTION" value={selectedTyreSet && selectedTyreOption && remainingTyreLife !== null ? `${TYRE_SHORT[selectedTyreSet.compound]} · ${selectedTyreOption.freshness} · ${remainingTyreLife}%` : "SET REQUIRED"}>
+      <ControlSection control="tyres" priority={car.phase === "GARAGE"} title="Tyre selection" value={selectedTyreSet && selectedTyreOption && remainingTyreLife !== null ? `${TYRE_SHORT[selectedTyreSet.compound]} · ${selectedTyreOption.freshness} · ${remainingTyreLife}%` : "SET REQUIRED"}>
         <div className={styles.tyreSelectorConsole}>
           <div aria-label={`${driver.shortName} combined tyre selection`} className={styles.combinedTyreSelector} role="group">
             {compactTyreOptions.map(({ compound, sets, selectedSet, suggestedSet, nextSet }) => {
@@ -501,11 +499,54 @@ function QualifyingCommandDock({
           </div>
         </div>
       </ControlSection>
+      <ControlSection control="out-lap" priority={car.phase === "OUT_LAP"} title="Out lap pace" value={car.phase === "PUSH_LAP" ? "Locked" : ""}>
+        <div className={styles.segmentOptions}>
+          {OUT_LAP_MODES.map((option) => <button
+            aria-label={`${driver.shortName} set out lap pace ${option.label}`}
+            aria-pressed={car.outLapMode === option.mode}
+            disabled={car.phase === "PUSH_LAP"}
+            key={option.mode}
+            onClick={() => onOutLapModeChange(carId, option.mode)}
+            title={option.hint}
+            type="button"
+          >{option.compact}</button>)}
+        </div>
+      </ControlSection>
+      <ControlSection control="attack" priority={car.phase === "PUSH_LAP"} title="Flying lap attack" value={car.phase === "PUSH_LAP" ? "Locked" : ""}>
+        <div className={styles.segmentOptions}>
+          {ATTACK_MODES.map((option, index) => <button
+            aria-label={`${driver.shortName} set flying lap attack ${option.label}`}
+            aria-pressed={car.attackMode === option.mode}
+            disabled={car.phase === "PUSH_LAP"}
+            key={option.mode}
+            onClick={() => onAttackModeChange(carId, option.mode)}
+            title={option.hint}
+            type="button"
+          ><i aria-hidden="true" style={{ width: 5 * (index + 1) }} />{option.compact}</button>)}
+        </div>
+      </ControlSection>
+      {car.phase === "GARAGE" ? (
+        <ControlSection control="release" priority title="Pit release" value={forecast ? `Gap ${forecast.expectedGapSeconds.toFixed(1)}s` : "—"}>
+          <button className={styles.release} aria-label={`${driver.shortName} Release Now`} data-ready={canRelease} data-risk={releaseRisk}
+            disabled={!canRelease} onClick={() => onRelease(carId)} title="Release the car into the current track window" type="button">
+            <Play aria-hidden="true" fill="currentColor" size={16} /><strong>Release</strong><small>{releaseHint}</small>
+          </button>
+        </ControlSection>
+      ) : (
+        <ControlSection control="lap-action" priority title="Lap action" value={status}>
+          <div aria-label={`${driver.shortName} lap actions`} className={styles.actionOptions} role="group">
+            <button aria-label={`${driver.shortName} Abort Lap`} disabled={car.phase !== "PUSH_LAP"} onClick={() => onAbortLap(carId)} title="Abort this flying lap" type="button"><Target aria-hidden="true" size={16} />Abort</button>
+            <button aria-label={`${driver.shortName} In Lap`} disabled={car.phase !== "PUSH_LAP" && car.phase !== "OUT_LAP"} onClick={() => onCoolDown(carId)} title="Give up this attempt and recover on an in lap" type="button"><Snowflake aria-hidden="true" size={16} />In lap</button>
+            <button aria-label={`${driver.shortName} Return to Pits`} disabled={car.phase !== "OUT_LAP" && car.phase !== "IN_LAP"} onClick={() => onReturnToPits(carId)} title="Return to the garage" type="button"><ArrowDownToLine aria-hidden="true" size={16} />Return</button>
+          </div>
+        </ControlSection>
+      )}
     </div>
   </aside>;
 }
 
 export function QualifyingRaceView(props: QualifyingRaceViewProps) {
+  const [panel, setPanel] = useState<"timing" | "track" | "driver">("driver");
   const live = props.state.qualifyingLive;
   if (!live) return null;
   const playerCars = playerCarIdsFor(props.state.playerTeamId);
@@ -516,8 +557,13 @@ export function QualifyingRaceView(props: QualifyingRaceViewProps) {
   const nextQualifyingSession = props.activeReport?.session === "FP3" ? "Q1" : props.activeReport?.session === "Q1" ? "Q2" : props.activeReport?.session === "Q2" ? "Q3" : null;
   return <main className={`pitwall-shell ${styles.shell}`} data-qualifying-paused={live.paused} data-qualifying-session={live.session} data-qualifying-status={live.status}>
     <QualifyingTopbar onOpenChampionship={props.onOpenChampionship} onOpenPreferences={props.onOpenPreferences} onOpenSave={props.onOpenSave} onPause={props.onPause} onReset={props.onReset} onSkipSession={props.onSkipSession} onSpeedChange={props.onSpeedChange} onStart={props.onStart} pendingGridPenaltyPlaces={props.pendingGridPenaltyPlaces} saveReady={props.saveReady} state={props.state} />
-    <section className={`race-grid ${styles.grid}`}>
-      <MemoQualifyingTower onSelectCar={props.onSelectCar} playerCars={playerCars} state={props.state} />
+    <nav className={styles.mobileNav} aria-label="Qualifying views">
+      {(["timing", "track", "driver"] as const).map((view) =>
+        <button key={view} type="button" aria-pressed={panel === view} onClick={() => setPanel(view)}>{view}</button>
+      )}
+    </nav>
+    <section className={styles.grid} data-panel={panel}>
+      <MemoQualifyingTower key={live.session} onSelectCar={props.onSelectCar} playerCars={playerCars} state={props.state} />
       <section className={styles.workspace} data-qualifying-renderer={useLegacyTrafficOverview ? "CANVAS_TRAFFIC" : "PIXI_SHARED_MAP"}>
         {useLegacyTrafficOverview
           ? <QualifyingTrafficOverview live={live} playerCars={playerCars} />

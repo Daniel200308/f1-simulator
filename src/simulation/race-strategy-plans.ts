@@ -3,6 +3,12 @@ import type { RaceControlStatus, TyreCompound, TyreSetState, WeatherState } from
 export type RaceStrategyPlanId = "A" | "B" | "C";
 export type RaceStrategyPlanRisk = "LOW" | "MEDIUM" | "HIGH";
 
+export interface RacePitTarget {
+  planId: RaceStrategyPlanId;
+  lap: number;
+  compound: TyreCompound;
+}
+
 export interface RaceStrategyPlanStint {
   startLap: number;
   endLap: number;

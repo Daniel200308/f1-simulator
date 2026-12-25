@@ -1,3 +1,4 @@
+import { DEFAULT_SIMULATION_SPEED } from "@/domain/race";
 import type { CircuitDefinition, TyreCompound, TyreTemperatureState, WeekendTyreInventory } from "@/domain/race";
 import { DEFAULT_PLAYER_TEAM_ID, DRIVER_BY_ID, DRIVERS, playerCarIdsFor, TEAM_BY_ID } from "@/fixtures/grid";
 import { season2026PracticePenaltySeconds, season2026QualifyingPenaltySeconds, season2026QualifyingStrength } from "@/fixtures/season-2026-performance";
@@ -684,7 +685,7 @@ function prepareQualifyingSession(state: WeekendState, session: QualifyingSessio
     elapsedSeconds: 0,
     remainingSeconds: durationSeconds,
     durationSeconds,
-    speed: 1,
+    speed: DEFAULT_SIMULATION_SPEED,
     paused: false,
     trackEvolutionPercent: 0,
     timing: createQualifyingSessionTimingState(),
@@ -2594,7 +2595,7 @@ export function skipLiveQualifyingSession(state: WeekendState): WeekendState {
   // garage therefore records NO TIME and cannot be promoted to the next segment.
   const running = state.qualifyingLive.status === "READY"
     ? startLiveQualifying(state)
-    : state;
+    : state.qualifyingLive.paused ? toggleLiveQualifyingPause(state) : state;
   const remaining = running.qualifyingLive?.remainingSeconds ?? 0;
   return tickLiveQualifying(running, remaining + 600);
 }

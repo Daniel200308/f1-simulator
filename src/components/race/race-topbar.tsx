@@ -12,12 +12,11 @@ import {
   RotateCcw,
   Sun,
   Thermometer,
-  Zap,
+  Clock3,
 } from "lucide-react";
 
 import type { RaceSnapshot, SimulationSpeed } from "@/domain/race";
 import { latestRaceControlNotice } from "@/simulation/race-control-feed";
-import { circuitById } from "@/simulation/track";
 
 const SPEEDS: readonly SimulationSpeed[] = [1, 2, 4, 8, 16];
 
@@ -31,6 +30,7 @@ interface RaceTopbarProps {
   onPlay: () => void;
   onPause: () => void;
   onSetSpeed: (speed: SimulationSpeed) => void;
+  onWeather?: () => void;
   onReset: () => void;
 }
 
@@ -74,10 +74,10 @@ export function RaceTopbar({
   onPlay,
   onPause,
   onSetSpeed,
+  onWeather,
   onReset,
 }: RaceTopbarProps) {
   const weatherLabel = getWeatherLabel(snapshot);
-  const circuit = circuitById(snapshot?.circuitId);
   const playLabel = paused ? "Resume race" : "Pause race";
   const notice = snapshot ? latestRaceControlNotice(snapshot) : null;
   const liveRedFlag = snapshot?.raceControl === "RED_FLAG";
@@ -88,8 +88,9 @@ export function RaceTopbar({
       ? "RACE COMPLETE · FINAL CLASSIFICATION AVAILABLE"
       : "LEADER FINISHED · REMAINING RUNNERS COMPLETE THE LAP"
     : notice?.detail ?? "RACE CONTROL MONITORING · PIT LANE OPEN";
-  const controlMessageTime = notice?.elapsedTime ?? 0;
+  const controlMessageTime = notice?.elapsedTime ?? snapshot?.elapsedTime ?? 0;
   const controlMessageClock = `${Math.floor(controlMessageTime / 60).toString().padStart(2, "0")}:${Math.floor(controlMessageTime % 60).toString().padStart(2, "0")}`;
+  const elapsed = Math.floor(snapshot?.elapsedTime ?? 0);
   const flagDisplay = getTrackFlagDisplay(snapshot, liveRedFlag, raceChequered);
   const flashKey = `${flagDisplay.key}:${snapshot?.safetyCarLappedCarsMayOvertake ? "wave-by" : "standard"}`;
   const previousFlagState = useRef(flashKey);
@@ -112,22 +113,11 @@ export function RaceTopbar({
 
   return (
     <header className="topbar topbar--telemetry" aria-label="Live race header">
-      <div className="brand-block brand-block--signal">
-        <div className="brand-copy">
-          <strong>PROJECT PITWALL</strong>
-          <small>{circuit.shortName} PITWALL</small>
-        </div>
+      <div className="race-clock">
+        <span><Clock3 size={13} aria-hidden />{raceChequered ? "FINISH" : paused ? "PAUSED" : "RACE TIME"}</span>
+        <strong>{Math.floor(elapsed / 60).toString().padStart(2, "0")}:{(elapsed % 60).toString().padStart(2, "0")}</strong>
       </div>
-
       <div className="broadcast-strip broadcast-strip--iconic">
-        <section className="broadcast-session session-copy-panel" aria-label={`${circuit.shortName}, race session`}>
-          <div className="hud-stat-copy">
-            <span>GRAND PRIX</span>
-            <strong>RACE</strong>
-            <small>{circuit.shortName}</small>
-          </div>
-        </section>
-
         <section
           className={`broadcast-status track-flag-panel condition--${flagDisplay.tone} status--${flagDisplay.key} ${raceChequered ? "is-chequered" : flagFlashing ? "is-flashing" : ""}`}
           aria-label={`Race control ${flagDisplay.label}, ${snapshot?.pitLaneOpen === false ? "pit lane closed" : "pit lane open"}`}
@@ -157,10 +147,11 @@ export function RaceTopbar({
             <i className="condition-glyph"><Thermometer size={22} aria-hidden="true" /><b style={{ height: `${Math.max(18, Math.min(88, (trackTemperature - 15) * 3))}%` }} /></i>
             <span title={`AI surface model · ${temperatureTrend.toLowerCase()}`}><small>TRACK TEMP</small><strong><b>{trackTemperature.toFixed(1)}</b><em>°C</em></strong></span>
           </span>
-          <span className="condition-reading condition-reading--weather" data-weather={weatherLabel.replaceAll(" ", "_")}>
+          <button type="button" disabled={!onWeather} onClick={onWeather} aria-label="Open race weather forecast"
+            className="condition-reading condition-reading--weather" data-weather={weatherLabel.replaceAll(" ", "_")}>
             <i className="condition-glyph"><WeatherGlyph label={weatherLabel} /></i>
-            <span><small>WEATHER</small><strong>{weatherLabel}</strong><em><Droplets aria-hidden="true" size={10} /> {trackWetness}% WET</em></span>
-          </span>
+            <span><small>WEATHER ↗</small><strong>{weatherLabel}</strong><em><Droplets aria-hidden="true" size={10} /> {trackWetness}% WET</em></span>
+          </button>
         </section>
       </div>
 
@@ -174,24 +165,19 @@ export function RaceTopbar({
           type="button"
         >
           {paused ? <Play size={20} fill="currentColor" /> : <Pause size={20} fill="currentColor" />}
-          <span className="transport-orb-ring" aria-hidden="true" />
         </button>
 
         <div className="speed-selector" role="group" aria-label="Simulation speed">
-          <span className="speed-selector-label"><Zap size={13} aria-hidden="true" /> SIM RATE</span>
-          <div className="speed-buttons speed-rail">
-            <i className="speed-rail-line" aria-hidden="true" />
+          <div className="race-rates">
             {SPEEDS.map((value) => (
               <button
                 aria-label={`Set simulation speed to ${value} times`}
                 aria-pressed={speed === value}
-                className={`speed-step ${speed === value ? "is-active" : ""}`}
                 key={value}
                 onClick={() => onSetSpeed(value)}
                 title={`${value}× simulation speed`}
                 type="button"
               >
-                <i className="speed-pip" aria-hidden="true" />
                 <span>{value}×</span>
               </button>
             ))}

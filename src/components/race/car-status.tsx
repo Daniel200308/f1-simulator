@@ -1,5 +1,6 @@
 "use client";
 
+import { TyreLetter } from "./tyre-badge";
 import type { CSSProperties } from "react";
 
 import type { RaceCarState } from "@/domain/race";
@@ -79,7 +80,7 @@ function CarCard({ car, selected, predictedPitPosition }: { car: RaceCarState; s
       : car.pitStopIssue === "NONE" ? "Pit stop nominal" : car.pitStopIssue.replace("_", " ");
 
   return (
-    <button className={`car-card ${selected ? "is-selected" : ""}`} onClick={() => select(car.carId)} style={{ "--team-color": teamColor } as CSSProperties} type="button">
+    <button aria-pressed={selected} className={`car-card ${selected ? "is-selected" : ""}`} onClick={() => select(car.carId)} style={{ "--team-color": teamColor } as CSSProperties} type="button">
       <div className="car-card__top">
         <span className="car-position">P{car.racePosition}</span>
         <div className="car-card__identity"><strong title={driver.name}>{driver.name}</strong></div>
@@ -87,9 +88,9 @@ function CarCard({ car, selected, predictedPitPosition }: { car: RaceCarState; s
         <span className="car-number">#{driver.number.toString().padStart(2, "0")}</span>
       </div>
       <div className="car-kpi-rail">
-        <div><span>SPEED</span><strong>{Math.round(car.currentSpeed)}</strong><small>km/h</small></div>
+        <div className="speed-metric" style={{ "--speed": `${Math.min(100, car.currentSpeed / 3.6)}%` } as CSSProperties}><span>SPEED</span><strong>{Math.round(car.currentSpeed)}</strong><small>km/h</small></div>
         <div><span>GAP</span><strong>{car.racePosition === 1 ? "—" : `+${displayedGap.toFixed(3)}`}</strong><small>ahead</small></div>
-        <div className="tyre-visual"><div className={`tyre-life-ring tyre-${car.tyreCompound.toLowerCase()}`} style={{ background: `conic-gradient(currentColor ${car.tyreLife * 3.6}deg, #14242b 0deg)` }}><i>{car.tyreCompound[0]}</i></div><div><span>TYRE</span><strong className={car.tyreLife < 35 ? "warning" : ""}>{car.tyreLife.toFixed(0)}%</strong></div></div>
+        <div className="tyre-visual"><div className={`tyre-life-ring tyre-${car.tyreCompound.toLowerCase()}`} style={{ background: `conic-gradient(currentColor ${car.tyreLife * 3.6}deg, #14242b 0deg)` }}><TyreLetter compound={car.tyreCompound} /></div><div><span>TYRE</span><strong className={car.tyreLife < 35 ? "warning" : ""}>{car.tyreLife.toFixed(0)}%</strong></div></div>
         <div><span>FUEL</span><strong>{car.fuelRemainingKg.toFixed(1)}</strong><small>kg</small></div>
       </div>
       <div className="vehicle-telemetry">

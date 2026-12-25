@@ -215,9 +215,11 @@ describe("standard Formula 1 weekend", () => {
     expect(weekend.qualifyingLive?.timing.bestSectorTimes).toEqual([null, null, null]);
   });
 
-  it("runs 1x in real-time scale and pauses without accumulating simulation time", () => {
+  it("defaults to 4×, allows 1× and pauses without accumulating simulation time", () => {
     let weekend = createWeekendState(20_260_804, "ferrari");
     weekend = runWeekendSession(runWeekendSession(runWeekendSession(weekend)));
+    expect(weekend.qualifyingLive?.speed).toBe(4);
+    weekend = setLiveQualifyingSpeed(weekend, 1);
     expect(weekend.qualifyingLive?.speed).toBe(1);
     weekend = startLiveQualifying(weekend);
     const before = weekend.qualifyingLive!.remainingSeconds;
@@ -806,6 +808,20 @@ describe("standard Formula 1 weekend", () => {
     expect(used.lapsCompleted).toBe(1);
     expect(used.sessionHistory).toContain("Q1");
     expect(weekend.tyreInventory["ferrari-1"].filter((set) => set.compound === "WET" && set.status === "NEW")).toHaveLength(2);
+  });
+
+  it("skips a paused qualifying segment exactly as if resumed first", () => {
+    let weekend = createWeekendState(20_260_831, "mclaren");
+    weekend = runWeekendSession(runWeekendSession(runWeekendSession(weekend)));
+    const running = tickLiveQualifying(startLiveQualifying(weekend), 120);
+    const paused = toggleLiveQualifyingPause(running);
+    expect(paused.qualifyingLive?.paused).toBe(true);
+    expect(tickLiveQualifying(paused, 10)).toEqual(paused);
+
+    const next = skipLiveQualifyingSession(paused);
+    expect(next.currentSession).toBe("Q2");
+    expect(next).toEqual(skipLiveQualifyingSession(running));
+    expect(paused.qualifyingLive?.paused).toBe(true);
   });
 
   it("does not consume a player tyre or invent a lap when qualifying is skipped from the garage", () => {

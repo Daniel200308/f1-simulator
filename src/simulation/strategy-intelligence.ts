@@ -62,6 +62,7 @@ export interface StrategyScenario {
   label: string;
   compound: TyreCompound;
   feasible: boolean;
+  prematureDryStop: boolean;
   rank: number;
   projectedRemainingTimeSeconds: number;
   projectedTotalRaceTimeSeconds: number;
@@ -416,6 +417,7 @@ function buildDrafts(
       label: kind === "BOX_NOW" ? "Box now" : kind === "STAY_OUT" ? "Stay out" : kind === "UNDERCUT" ? "Undercut" : "Overcut",
       compound: isImmediateStop || kind === "OVERCUT" ? targetCompound : car.tyreCompound,
       feasible,
+      prematureDryStop: prematureDryStop && kind !== "STAY_OUT",
       projectedRemainingTimeSeconds: round(projectedRemainingTime),
       projectedTotalRaceTimeSeconds: round(clock + projectedRemainingTime),
       predictedRejoinPosition,

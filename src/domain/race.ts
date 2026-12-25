@@ -601,3 +601,4 @@ export interface RaceSnapshot {
 }
 
 export type SimulationSpeed = 1 | 2 | 4 | 8 | 16;
+export const DEFAULT_SIMULATION_SPEED: SimulationSpeed = 4;
