@@ -1,7 +1,8 @@
 import type { EnergyDeploymentMode, EnergyManagementContext, EnergySystemState } from "@/domain/energy";
 import type { ActiveAeroMode, ActiveIncident, BattleStatus, CoolingMode, DamageScenario, DriverMoment, EnergyMode, EnergyState, PaceMode, PitStopIssue, RaceCarState, RaceControlStatus, RaceEvent, RaceReliabilityInput, RaceSnapshot, RaceStatus, RacingLineMode, RadioMessage, TeamOrderType, TyreCompound, TyreMode, TyreSetState, TyreTemperatureState, WeatherState, WeekendTyreInventory, WeekendTyreUsage } from "@/domain/race";
 import { DEFAULT_PLAYER_TEAM_ID, DRIVER_BY_ID, DRIVERS, TEAM_BY_ID } from "@/fixtures/grid";
-import { buildAiStrategyDecision, weatherSurfaceSignal } from "@/simulation/ai-strategy";
+import { weatherSurfaceSignal } from "@/simulation/weather-surface";
+import { buildAiStrategyDecision } from "@/simulation/ai-strategy";
 import { pitMistakeRiskBias, raceIncidentRiskMultiplier } from "@/simulation/driver-risk";
 import { ENERGY_SYSTEM_CONFIG, energyProfileForTeam, normalizeEnergyMode } from "@/simulation/energy/energy-config";
 import { buildEnergyRadioMessages } from "@/simulation/energy/energy-messages";
@@ -727,13 +728,7 @@ export function buildOperationalRadio(
     // The radio and pit-wall AI must consume the same spatial signal. A dry
     // patch in the car's current sector is not enough to call for slicks while
     // another sector is still wet or rain is still building.
-    const surface = weatherSurfaceSignal({
-      trackWetness: localWater,
-      weather,
-      raceControl,
-      pitLaneOpen: raceControl !== "RED_FLAG",
-      cars,
-    });
+    const surface = weatherSurfaceSignal({ trackWetness: localWater, weather });
     const dryCrossoverReady = surface.stableDrySurface && localWater <= 0.12 && dryingLine >= 0.68;
     const wetRunningSignal = !surface.stableDrySurface
       && (localWater >= 0.08 || localRain >= 0.045 || surface.wetCoverage >= 0.16 || surface.recommendedWetCompound !== null);
@@ -792,7 +787,7 @@ export function buildOperationalRadio(
       source = "DRIVER";
       priority = "WARNING";
       message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "RAIN_STARTING", intensity: "HIGH" });
-    } else if (localWater >= 0.1 && localWater < 0.3) {
+    } else if (surface.recommendedWetCompound === "INTERMEDIATE" && localWater >= 0.1 && localWater < 0.3) {
       source = "DRIVER";
       priority = "WARNING";
       message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "INTER_CROSSOVER", intensity: "HIGH" });
@@ -1425,21 +1420,15 @@ function dryAiServiceFallback(
   car: RaceCarState,
   scheduledCompound: TyreCompound | null,
   weather: WeatherState,
-  raceControl: RaceControlStatus,
-  cars: readonly RaceCarState[],
   playerTeamId: string,
 ): { compound: TyreCompound; tyreSetId: string } | null {
   if (car.teamId === playerTeamId || (scheduledCompound !== "INTERMEDIATE" && scheduledCompound !== "WET")) return null;
   const localWater = effectiveWaterAtDistance(weather, car.lapDistance, circuitById(car.circuitId).lengthMeters);
-  const surface = weatherSurfaceSignal({
-    trackWetness: localWater,
-    weather,
-    raceControl,
-    pitLaneOpen: raceControl !== "RED_FLAG",
-    cars,
-  });
+  const surface = weatherSurfaceSignal({ trackWetness: localWater, weather });
   if (!surface.stableDrySurface) return null;
-  const dryCompounds: readonly TyreCompound[] = ["MEDIUM", "HARD", "SOFT"];
+  const remaining = circuitById(car.circuitId).totalLaps - car.currentLap;
+  const dryCompounds: readonly TyreCompound[] = remaining <= 12 ? ["SOFT", "MEDIUM", "HARD"]
+    : remaining > 25 ? ["HARD", "MEDIUM", "SOFT"] : ["MEDIUM", "HARD", "SOFT"];
   for (const compound of dryCompounds) {
     const replacement = car.tyreSets.find((set) => set.compound === compound && set.status === "AVAILABLE")
       ?? car.tyreSets.find((set) => set.compound === compound && set.status === "USED");
@@ -2226,9 +2215,20 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
   const strategyRefreshTicks = weatherStrategyActive ? 100 : 300;
 
   const strategicCars = incidentUpdate.cars.map((car) => {
-    if (car.teamId === snapshot.playerTeamId || tick % strategyRefreshTicks !== 0 || car.scheduledPitCompound || car.pitStatus !== "TRACK" || car.currentLap >= circuit.totalLaps) return car;
+    if (car.teamId === snapshot.playerTeamId || car.finished || car.incidentStatus === "RETIRED"
+      || car.pitStatus !== "TRACK" || car.currentLap >= circuit.totalLaps) return car;
+    if (car.scheduledPitCompound) {
+      const wetCall = car.scheduledPitCompound === "WET" || car.scheduledPitCompound === "INTERMEDIATE";
+      if (wetCall && car.strategyIntent === "WEATHER" && tick % WEATHER_UPDATE_INTERVAL_TICKS === 0
+        && car.tyreCompound !== "INTERMEDIATE" && car.tyreCompound !== "WET"
+        && weatherSurfaceSignal({ weather, trackWetness: weather.trackWetness }).stableDrySurface) {
+        return releaseReservedTyreSet(car);
+      }
+      return car;
+    }
+    if (tick % strategyRefreshTicks !== 0) return car;
     const localWater = effectiveWaterAtDistance(weather, car.lapDistance, circuit.lengthMeters);
-    const decision = buildAiStrategyDecision({ trackWetness: localWater, weather, raceControl: incidentUpdate.raceControl, pitLaneOpen: incidentUpdate.pitLaneOpen, cars: incidentUpdate.cars }, car);
+    const decision = buildAiStrategyDecision({ seed: snapshot.seed, trackWetness: localWater, weather, raceControl: incidentUpdate.raceControl, pitLaneOpen: incidentUpdate.pitLaneOpen, cars: incidentUpdate.cars }, car);
     const strategicCar = {
       ...car,
       strategyIntent: decision.intent,
@@ -2679,8 +2679,6 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
               car,
               scheduledPitCompound,
               weather,
-              incidentUpdate.raceControl,
-              tacticalCars,
               snapshot.playerTeamId,
             );
             const serviceCompound = dryFallback?.compound ?? scheduledPitCompound ?? tyreCompound;
@@ -3285,7 +3283,7 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
         pitLaneOpen: incidentUpdate.pitLaneOpen,
         cars,
       }, car);
-      if (!decision.pitNow || !decision.compound) continue;
+      if (!decision.pitNow || !decision.compound || decision.intent !== "WEATHER") continue;
       weatherStrategyRadio.push({
         id: `${tick}-${car.carId}-weather-crossover`,
         elapsedTime,

@@ -1,3 +1,4 @@
+import { wetCompound } from "@/simulation/weather-surface";
 import type { TrackSurfaceZone, TyreCompound, WeatherState } from "@/domain/race";
 import { telemetrySpeedAtDistance } from "@/simulation/silverstone-telemetry";
 import { circuitById, referenceSpeedAtDistance, SILVERSTONE_CIRCUIT } from "@/simulation/track";
@@ -133,7 +134,9 @@ function projectedZoneWater(
 ): readonly number[] {
   if (minutesAhead <= 0) return waterNow;
   const forecast = forecastAtMinutes(weather, minutesAhead);
-  const rainTarget = clamp01(forecast.rainIntensity * (0.82 + forecast.rainProbability * 0.18));
+  const horizon = weather.forecast?.at(-1)?.minutesAhead ?? minutesAhead;
+  const persistence = Math.exp(-Math.max(0, minutesAhead - horizon) / 5);
+  const rainTarget = clamp01(forecast.rainIntensity * (0.82 + forecast.rainProbability * 0.18)) * persistence;
 
   return waterNow.map((currentWater, index) => {
     const zone = surfaceZoneForSample(weather, index);
@@ -190,7 +193,7 @@ function recommendationReason(
   if (currentCompound === "INTERMEDIATE" || currentCompound === "WET") {
     return `The drying line is established (${Math.round((1 - averageWater) * 100)}% dry), so ${bestCompound} is beyond crossover.`;
   }
-  return `${bestCompound} has the lowest projected Silverstone race time after pit loss.`;
+  return `${bestCompound} has the lowest projected race time after pit loss.`;
 }
 
 /**
@@ -201,7 +204,12 @@ function recommendationReason(
 export function estimateTyreCrossover(input: TyreCrossoverInput): TyreCrossoverEstimate {
   const remainingLaps = Math.max(0, Math.floor(input.remainingLaps));
   const pitLossSeconds = Math.max(0, input.pitLossSeconds ?? 23);
-  const compounds = orderedCompounds(input.currentCompound, input.availableCompounds);
+  // The forecast can change the value of a stop, but only measured conditions open a wet window.
+  const wetTarget = wetCompound(input.weather);
+  const available = input.availableCompounds.filter((compound) =>
+    compound === "WET" ? wetTarget === "WET" : compound !== "INTERMEDIATE" || wetTarget !== null,
+  );
+  const compounds = orderedCompounds(input.currentCompound, available);
   const waterNow = currentZoneWater(input.weather, input.circuitId);
   const currentLapSeconds = lapSeconds(input.currentCompound, waterNow, 0, input.circuitId);
   const representativeLaps = Math.max(1, remainingLaps);
@@ -213,8 +221,21 @@ export function estimateTyreCrossover(input: TyreCrossoverInput): TyreCrossoverE
     ? 0
     : projectedWaters.reduce((total, waters) => total + wetLapFraction(waters), 0);
 
+  // A wet tyre is only needed through the shower. Include the cost of returning
+  // to slicks instead of pricing dozens of dry laps on intermediates.
+  const dryExit = wetTarget ? projectedWaters.findLastIndex((waters) => wetLapFraction(waters) >= 0.15) + 1 : 0;
+  const returnToDry = compounds.find((compound) => compound === "MEDIUM")
+    ?? compounds.find((compound) => compound !== "INTERMEDIATE" && compound !== "WET");
   const estimates = compounds.map((compound) => {
-    const lapTimes = projectedWaters.map((waters, lapIndex) => lapSeconds(compound, waters, lapIndex, input.circuitId));
+    const useSlicks = (compound === "INTERMEDIATE" || compound === "WET")
+      && dryExit > 0 && dryExit < remainingLaps && returnToDry;
+    const lapTimes = projectedWaters.map((waters, lapIndex) => {
+      if (useSlicks && lapIndex >= dryExit) {
+        return lapSeconds(useSlicks, waters, lapIndex - dryExit, input.circuitId)
+          + (lapIndex === dryExit ? pitLossSeconds : 0);
+      }
+      return lapSeconds(compound, waters, lapIndex, input.circuitId);
+    });
     const projectedRaceSeconds = remainingLaps === 0
       ? 0
       : lapTimes.reduce((total, seconds) => total + seconds, 0);

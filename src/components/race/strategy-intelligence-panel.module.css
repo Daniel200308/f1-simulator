@@ -104,3 +104,4 @@
   .sectors { font-size:11px; }
   .panel footer button { flex-shrink:0; }
 }
+.sectors small { display:block; margin-top:8px; line-height:1.4; }

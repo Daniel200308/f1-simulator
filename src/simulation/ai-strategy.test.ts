@@ -70,6 +70,26 @@ describe("AI strategy model", () => {
     expect(decision.compound).toBeNull();
   });
 
+  it("keeps the field out on lap five with healthy slicks, including under neutralisation", () => {
+    const cars = aiCars().map((car) => ({ ...car, currentLap: 5, tyreAgeLaps: 4.5, tyreLife: 78 }));
+    for (const raceControl of ["GREEN", "SAFETY_CAR", "VSC"] as const) {
+      const decisions = cars.map((car) =>
+        buildAiStrategyDecision({ seed: 4242, trackWetness: 0, raceControl, pitLaneOpen: true, cars }, car));
+      expect(decisions.every((decision) => !decision.pitNow)).toBe(true);
+      expect(new Set(decisions.map((decision) => decision.plannedPitLap)).size).toBeGreaterThan(2);
+    }
+  });
+
+  it("avoids a routine double stack while allowing a critical set to stop", () => {
+    const cars = aiCars();
+    const driver = { ...cars[0], currentLap: 31, tyreLife: 45 };
+    const field = cars.map((car) => car.teamId === driver.teamId && car.carId !== driver.carId
+      ? { ...car, scheduledPitCompound: "HARD" as const } : car);
+    const input = { trackWetness: 0, raceControl: "VSC" as const, pitLaneOpen: true, cars: field };
+    expect(buildAiStrategyDecision(input, driver).pitNow).toBe(false);
+    expect(buildAiStrategyDecision(input, { ...driver, tyreLife: 19 }).pitNow).toBe(true);
+  });
+
   it("does not fit an intermediate just because rain is forecast several minutes away", () => {
     const snapshot = createInitialSnapshot(6);
     const cars = snapshot.cars.filter((car) => car.teamId !== snapshot.playerTeamId);

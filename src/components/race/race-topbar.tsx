@@ -35,9 +35,6 @@ interface RaceTopbarProps {
 }
 
 function getWeatherLabel(snapshot: RaceSnapshot | null): string {
-  const conditions = new Set(snapshot?.weather.sectors?.map((sector) => sector.condition) ?? []);
-  if (conditions.size > 1) return "MIXED";
-  if (conditions.size === 1) return [...conditions][0].replace("_", " ");
   return (snapshot?.weather.condition ?? "DRY").replace("_", " ");
 }
 

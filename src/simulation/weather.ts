@@ -4,10 +4,10 @@ import type {
   WeatherCondition,
   WeatherForecastPoint,
   WeatherRadarCell,
-  WeatherSector,
   WeatherSectorState,
   WeatherState,
 } from "@/domain/race";
+import { CIRCUITS, pointAtDistance, sectorAtDistance, SILVERSTONE_CIRCUIT } from "@/simulation/track";
 import { hashNoise, signedNoise } from "@/simulation/random";
 
 export const WEATHER_RADAR_CELL_COUNT = 24;
@@ -299,17 +299,37 @@ function buildRadar(seed: number, elapsedTime: number): WeatherRadarCell[] {
   });
 }
 
-function zoneRadarPosition(index: number): { x: number; y: number } {
-  const ratio = (index + 0.5) / WEATHER_SURFACE_ZONE_COUNT;
-  const angle = ratio * Math.PI * 2;
-  return {
-    x: clamp01(0.5 + Math.cos(angle) * 0.41 + Math.cos(angle * 3 + 0.4) * 0.07),
-    y: clamp01(0.5 + Math.sin(angle) * 0.33 - Math.sin(angle * 2 - 0.25) * 0.08),
-  };
+// Map the centre of each surface zone to the same radar plane, preserving the circuit aspect ratio.
+function buildSamplingPoints(circuit: CircuitDefinition) {
+  const xs = circuit.points.map((point) => point.x);
+  const ys = circuit.points.map((point) => point.y);
+  const centreX = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const centreY = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  return Array.from({ length: WEATHER_SURFACE_ZONE_COUNT }, (_, index) => {
+    const distance = (index + 0.5) * circuit.lengthMeters / WEATHER_SURFACE_ZONE_COUNT;
+    const point = pointAtDistance(distance, circuit);
+    return {
+      x: 0.5 + 0.9 * (point.x - centreX) / span,
+      y: 0.5 + 0.9 * (point.y - centreY) / span,
+      sector: sectorAtDistance(distance, circuit),
+    };
+  });
 }
 
-function sectorForZone(index: number): WeatherSector {
-  return (Math.floor(index / (WEATHER_SURFACE_ZONE_COUNT / WEATHER_SECTOR_COUNT)) + 1) as WeatherSector;
+const CIRCUIT_SAMPLES = new Map(CIRCUITS.map((circuit) => [circuit.lengthMeters, buildSamplingPoints(circuit)]));
+type SamplingPoints = ReturnType<typeof buildSamplingPoints>;
+
+function samplingPoints(length?: number) {
+  return CIRCUIT_SAMPLES.get(length ?? DEFAULT_WEATHER_TRACK_LENGTH_METERS)
+    ?? CIRCUIT_SAMPLES.get(SILVERSTONE_CIRCUIT.lengthMeters)!;
+}
+
+function zoneRain(seed: number, time: number, points: SamplingPoints, index: number) {
+  const { x, y } = points[index];
+  const rain = radarIntensityAt(seed, time, x, y);
+  if (!rain) return 0;
+  return clamp01(rain * (0.94 + smoothNoise(seed, 8_500 + index, time, 31) * 0.09));
 }
 
 function trafficForZone(traffic: SpatialWeatherOptions["trafficIntensity"], index: number): number {
@@ -325,7 +345,7 @@ function createSurfaceZones(seed: number, trackLengthMeters: number, traffic: Sp
     index,
     startDistance: index * zoneLength,
     endDistance: (index + 1) * zoneLength,
-    sector: sectorForZone(index),
+    sector: samplingPoints(trackLengthMeters)[index].sector,
     rainIntensity: 0,
     wetness: 0,
     standingWater: 0,
@@ -337,15 +357,14 @@ function createSurfaceZones(seed: number, trackLengthMeters: number, traffic: Sp
 
 function advanceSurfaceZones(
   previousZones: readonly TrackSurfaceZone[],
+  points: SamplingPoints,
   elapsedTime: number,
   seed: number,
   deltaSeconds: number,
   traffic: SpatialWeatherOptions["trafficIntensity"],
 ): TrackSurfaceZone[] {
   return previousZones.map((zone, index) => {
-    const radarPosition = zoneRadarPosition(index);
-    const microVariation = 0.94 + smoothNoise(seed, 8_500 + index, elapsedTime, 31) * 0.09;
-    const rainIntensity = clamp01(radarIntensityAt(seed, elapsedTime, radarPosition.x, radarPosition.y) * microVariation);
+    const rainIntensity = zoneRain(seed, elapsedTime, points, index);
     const zoneTraffic = trafficForZone(traffic, index);
     const rainGain = rainIntensity * 0.0092 * (0.58 + (1 - zone.wetness) * 0.42);
     const thermalDrying = (0.00028 + zone.drainage * 0.00068) * (1 - rainIntensity * 0.72);
@@ -365,6 +384,7 @@ function advanceSurfaceZones(
 
     return {
       ...zone,
+      sector: points[index].sector,
       rainIntensity,
       wetness,
       standingWater,
@@ -374,52 +394,57 @@ function advanceSurfaceZones(
   });
 }
 
-function conditionFor(rainIntensity: number, rainProbability: number, wetness = 0): WeatherCondition {
+function conditionFor(rainIntensity: number, rainProbability: number, wetness = 0, peakSector = rainIntensity): WeatherCondition {
   if (rainIntensity > 0.56) return "HEAVY_RAIN";
-  if (rainIntensity > 0.06) return "LIGHT_RAIN";
+  if (peakSector > 0.06) return "LIGHT_RAIN";
   if (rainProbability > 0.2 || wetness > 0.08) return "CLOUDY";
   return "DRY";
 }
 
-function forecastPoint(seed: number, elapsedTime: number, minutesAhead: number): WeatherForecastPoint {
-  const forecastTime = elapsedTime + minutesAhead * 60;
-  if (!hasWeatherCell(seed, forecastTime, forecastTime + 300)) {
-    return { minutesAhead, condition: "DRY", rainProbability: 0, rainIntensity: 0 };
+export function sectorRainfallAt(seed: number, time: number, trackLengthMeters: number) {
+  return rainfallAt(seed, time, samplingPoints(trackLengthMeters)).sectorRain;
+}
+
+function rainfallAt(seed: number, time: number, points: SamplingPoints) {
+  const totals = [0, 0, 0];
+  let total = 0;
+  if (hasWeatherCell(seed, time, time)) {
+    for (let index = 0; index < points.length; index++) {
+      const intensity = zoneRain(seed, time, points, index);
+      totals[points[index].sector - 1] += intensity;
+      total += intensity;
+    }
   }
-  const samples = Array.from({ length: WEATHER_RADAR_CELL_COUNT }, (_, index) => {
-    const row = Math.floor(index / RADAR_COLUMNS);
-    const column = index % RADAR_COLUMNS;
-    const x = column / (RADAR_COLUMNS - 1);
-    const y = row / (RADAR_ROWS - 1);
-    return {
-      intensity: radarIntensityAt(seed, forecastTime, x, y),
-      probability: radarProbabilityAt(seed, forecastTime, x, y),
-    };
+  const sectorRain = totals.map((sum, index) => {
+    if (sum === 0) return 0;
+    return sum / points.filter((point) => point.sector === index + 1).length;
   });
-  const rainIntensity = average(samples.map((sample) => sample.intensity));
-  const rainProbability = clamp01(average(samples.map((sample) => sample.probability)));
+  return { rainIntensity: total / points.length, sectorRain };
+}
+
+function forecastPoint(seed: number, elapsedTime: number, minutesAhead: number, points: SamplingPoints) {
+  const time = elapsedTime + minutesAhead * 60;
+  const { rainIntensity, sectorRain } = rainfallAt(seed, time, points);
+  const approaching = hasWeatherCell(seed, time, time + 300)
+    ? Math.max(...[60, 180, 300].map((seconds) => rainfallAt(seed, time + seconds, points).rainIntensity))
+    : 0;
+  const rainProbability = clamp01(rainIntensity * 0.9 + approaching * 0.78);
   return {
-    minutesAhead,
-    condition: conditionFor(rainIntensity, rainProbability),
-    rainProbability,
-    rainIntensity,
+    minutesAhead, rainIntensity, rainProbability, sectorRain,
+    condition: conditionFor(rainIntensity, rainProbability, 0, Math.max(...sectorRain)),
   };
 }
 
-function buildForecast(seed: number, elapsedTime: number): WeatherForecastPoint[] {
-  return FORECAST_MINUTES.map((minutes) => forecastPoint(seed, elapsedTime, minutes));
-}
-
-/** Sample the same radar as the race, without running a second race or projecting traffic. */
+/** Lap-end estimates use the same samples and clock as the live surface. */
 export function raceForecast(
   seed: number,
-  circuit: Pick<CircuitDefinition, "totalLaps" | "referenceLapSeconds">,
+  circuit: Pick<CircuitDefinition, "totalLaps" | "referenceLapSeconds"> & { lengthMeters?: number },
   elapsedSeconds = 0,
   lapProgress = 0,
 ) {
   return Array.from({ length: circuit.totalLaps + 1 }, (_, completedLaps) => ({
     completedLaps,
-    ...forecastPoint(seed, elapsedSeconds, Math.max(0, completedLaps - clamp01(lapProgress)) * circuit.referenceLapSeconds / 60),
+    ...forecastPoint(seed, elapsedSeconds, Math.max(0, completedLaps - clamp01(lapProgress)) * circuit.referenceLapSeconds / 60, samplingPoints(circuit.lengthMeters)),
   }));
 }
 
@@ -488,24 +513,19 @@ function airTemperatureFor(elapsedTime: number, rainIntensity: number, rainProba
   return Math.max(12, Math.min(29, AIR_TEMPERATURE_BASE_C + atmosphericSwing - rainCooling));
 }
 
-function assembleWeather(seed: number, elapsedTime: number, zones: readonly TrackSurfaceZone[]): WeatherState {
+function assembleWeather(seed: number, elapsedTime: number, points: SamplingPoints, zones: readonly TrackSurfaceZone[]): WeatherState {
   const radarCells = buildRadar(seed, elapsedTime);
   const sectors = aggregateSectors(zones);
-  const forecast = buildForecast(seed, elapsedTime);
+  const forecast: WeatherForecastPoint[] = FORECAST_MINUTES.map((minutes) => {
+    const { minutesAhead, rainIntensity, rainProbability, condition } = forecastPoint(seed, elapsedTime, minutes, points);
+    return { minutesAhead, rainIntensity, rainProbability, condition };
+  });
   const rainIntensity = average(zones.map((zone) => zone.rainIntensity));
   const trackWetness = average(zones.map((zone) => zone.wetness));
-  const rainProbability = average(radarCells.map((cell) => cell.rainProbability));
-  const radarEta = radarCells.reduce<number | null>((soonest, cell) => {
-    if (cell.etaSeconds === null) return soonest;
-    return soonest === null ? cell.etaSeconds : Math.min(soonest, cell.etaSeconds);
-  }, null);
-  const nextRain = rainIntensity > 0.04
-    ? 0
-    : radarEta !== null
-      ? Math.ceil(radarEta / 60)
-      : forecast.find((point) => point.rainIntensity > 0.04 || point.rainProbability > 0.3)?.minutesAhead ?? null;
+  const rainProbability = forecast[0].rainProbability;
+  const nextRain = forecast.find((point) => point.condition.endsWith("RAIN"))?.minutesAhead ?? null;
   return {
-    condition: conditionFor(rainIntensity, rainProbability, trackWetness),
+    condition: conditionFor(rainIntensity, rainProbability, trackWetness, Math.max(...sectors.map((sector) => sector.rainIntensity))),
     rainIntensity,
     trackWetness,
     airTemperature: airTemperatureFor(elapsedTime, rainIntensity, rainProbability),
@@ -526,9 +546,9 @@ export function createSpatialWeather(seed: number, elapsedTime = 0, options: Spa
   while (cursor < targetTime) {
     const deltaSeconds = Math.min(1, targetTime - cursor);
     cursor += deltaSeconds;
-    zones = advanceSurfaceZones(zones, cursor, seed, deltaSeconds, options.trafficIntensity);
+    zones = advanceSurfaceZones(zones, samplingPoints(trackLengthMeters), cursor, seed, deltaSeconds, options.trafficIntensity);
   }
-  return assembleWeather(seed, targetTime, zones);
+  return assembleWeather(seed, targetTime, samplingPoints(trackLengthMeters), zones);
 }
 
 export function updateSpatialWeather(
@@ -542,8 +562,8 @@ export function updateSpatialWeather(
     ? previous.surfaceZones
     : createSurfaceZones(seed, trackLengthMeters, options.trafficIntensity);
   const deltaSeconds = Math.max(0, Math.min(5, options.deltaSeconds ?? 1));
-  const zones = advanceSurfaceZones(previousZones, Math.max(0, elapsedTime), seed, deltaSeconds, options.trafficIntensity);
-  return assembleWeather(seed, Math.max(0, elapsedTime), zones);
+  const zones = advanceSurfaceZones(previousZones, samplingPoints(trackLengthMeters), Math.max(0, elapsedTime), seed, deltaSeconds, options.trafficIntensity);
+  return assembleWeather(seed, Math.max(0, elapsedTime), samplingPoints(trackLengthMeters), zones);
 }
 
 function effectiveWaterForZone(zone: TrackSurfaceZone): number {

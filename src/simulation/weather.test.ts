@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { CIRCUITS, sectorAtDistance } from "@/simulation/track";
 import type { TrackSurfaceZone, WeatherState } from "@/domain/race";
 import {
   createSpatialWeather,
@@ -7,6 +8,7 @@ import {
   effectiveWaterAtDistance,
   forecastAtMinutes,
   raceForecast,
+  sectorRainfallAt,
   summarizeWeatherSectors,
   updateSpatialWeather,
   WEATHER_RADAR_CELL_COUNT,
@@ -50,6 +52,26 @@ describe("spatial weather", () => {
       expect(point.rainProbability).toBe(expected.rainProbability);
       expect(point.rainIntensity).toBe(expected.rainIntensity);
       expect(point.minutesAhead).toBe(point.completedLaps * 1.5);
+    }
+  });
+
+  it.each(CIRCUITS)("matches the forecast with measured rain at the timing sectors on $name", (circuit) => {
+    const seed = 20_260_804;
+    const cell = createWeatherScenario(seed).cells[0];
+    const time = cell.startSeconds + cell.durationSeconds * cell.buildFraction;
+    const options = { trackLengthMeters: circuit.lengthMeters };
+    const initial = createSpatialWeather(seed, 0, options);
+    const live = updateSpatialWeather(initial, time, seed, options);
+    const before = updateSpatialWeather(initial, time - 120, seed, options);
+    const point = raceForecast(seed, circuit, time - circuit.referenceLapSeconds)[1];
+    expect(live.rainIntensity).toBeGreaterThan(0);
+    expect(point.rainIntensity).toBeCloseTo(live.rainIntensity, 10);
+    expect(before.forecast![1].rainIntensity).toBeCloseTo(live.rainIntensity, 10);
+    const expected = live.sectors!.map((sector) => sector.rainIntensity);
+    expect(point.sectorRain).toEqual(expected);
+    expect(sectorRainfallAt(seed, time, circuit.lengthMeters)).toEqual(expected);
+    for (const zone of live.surfaceZones!) {
+      expect(zone.sector).toBe(sectorAtDistance((zone.startDistance + zone.endDistance) / 2, circuit));
     }
   });
 

@@ -2245,3 +2245,24 @@ html[data-pitwall-reduced-motion="true"] *::after { scroll-behavior: auto !impor
 }
 .race-surface button.condition-reading--weather:enabled:hover { background: #212c3b; }
 .race-surface button.condition-reading--weather:disabled { cursor: default; }
+
+.race-surface .track-weather { pointer-events: auto; padding: 7px 8px; }
+.race-surface .track-weather__header { display: flex; align-items: center; gap: 3px; }
+.race-surface .track-weather__header > span { margin-right: auto; gap: 4px; }
+.race-surface .track-weather__header button {
+  padding: 5px; border: 0; border-radius: 4px; cursor: pointer;
+  color: #b7c7da; background: #252f3f; font: 800 10px/1.2 var(--font-mono);
+}
+.race-surface .track-weather__header button[aria-pressed=true] { color: #142133; background: #addaff; }
+.race-surface .track-weather__row { grid-template-columns: 19px minmax(0,1fr) auto 53px; gap: 5px; }
+.race-surface .track-weather__bar i {
+  background: linear-gradient(90deg,#72deff var(--segment-progress),#344050 var(--segment-progress));
+  box-shadow: none;
+}
+.track-weather__water { text-align: right; color: #a4c0ec; font: 700 11px var(--font-mono); }
+@container (max-width: 520px) {
+  .race-surface .track-weather__header { display: grid; grid-template-columns: repeat(3,auto); }
+  .race-surface .track-weather__header > span { grid-column: 1/-1; }
+  .race-surface .track-weather__header button { padding: 4px 3px; font-size: 9px; }
+  .race-surface .track-weather__bar { gap: 1px; }
+}

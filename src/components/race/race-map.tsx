@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import type { Application, Container, Graphics, Text } from "pixi.js";
 import { Droplets } from "lucide-react";
 
 import type { EnergyFlowState } from "@/domain/energy";
-import type { RaceCarState } from "@/domain/race";
+import { sectorRainfallAt, summarizeWeatherSectors } from "@/simulation/weather";
+import type { RaceCarState, RaceSnapshot } from "@/domain/race";
 import { DEFAULT_PLAYER_TEAM_ID, DRIVER_BY_ID, DRIVERS, playerCarIdsFor, TEAM_BY_ID } from "@/fixtures/grid";
 import { RaceControlsPanel } from "@/components/race/race-controls-panel";
 import { TeamRadioOverlay } from "@/components/race/team-radio-overlay";
@@ -84,42 +85,58 @@ function interpolateDisplayDistance(current: number, target: number, deltaMs: nu
   return current + (target - current) * smoothing;
 }
 
-type SectorRainfallValues = readonly [number, number, number];
+function SectorRainfall({ snapshot, length }: { snapshot: RaceSnapshot; length: number }) {
+  const [minutes, setMinutes] = useState(0);
+  const { weather, seed } = snapshot;
+  const now = Math.floor(snapshot.elapsedTime * 2) / 2;
+  const sectors = useMemo(() => summarizeWeatherSectors(weather), [weather]);
+  const rainfall = useMemo(() => minutes === 0
+    ? sectors.map((sector) => sector.rainIntensity)
+    : sectorRainfallAt(seed, now + minutes * 60, length), [length, minutes, now, sectors, seed]);
 
-function SectorRainfallBars({ rainfall }: { rainfall: SectorRainfallValues }) {
   return (
-    <div className="track-weather__bars" role="list">
-      {rainfall.map((rainIntensity, index) => {
-        const sector = (index + 1) as 1 | 2 | 3;
-        const percent = Math.round(Math.max(0, Math.min(1, rainIntensity)) * 100);
-        return (
-          <div
-            aria-label={`Sector ${sector}: rain ${percent} percent`}
-            className="track-weather__row"
-            data-rainfall={percent}
-            data-sector={sector}
-            key={sector}
-            role="listitem"
-            title={`Sector ${sector}: rain ${percent}%`}
-          >
-            <b className="track-weather__sector-label">S{sector}</b>
-            <span
-              aria-label={`Sector ${sector} rainfall ${percent} percent`}
-              aria-valuemax={100}
-              aria-valuemin={0}
-              aria-valuenow={percent}
-              className="track-weather__bar"
-              role="progressbar"
+    <div aria-label="Sector rainfall" className="track-weather">
+      <header className="track-weather__header">
+        <span><Droplets aria-hidden="true" size={14} /> RAIN</span>
+        {[0, 2, 5].map((offset) =>
+          <button key={offset} type="button" aria-pressed={minutes === offset}
+            onClick={() => setMinutes(offset)}>{offset ? `+${offset} MIN` : "NOW"}</button>)}
+      </header>
+      <div className="track-weather__bars" role="list">
+        {rainfall.map((rainIntensity, index) => {
+          const wetness = Math.round(sectors[index].wetness * 100);
+          const sector = (index + 1) as 1 | 2 | 3;
+          const percent = Math.round(Math.max(0, Math.min(1, rainIntensity)) * 100);
+          return (
+            <div
+              aria-label={`Sector ${sector}: rain ${percent} percent at +${minutes} min, currently ${wetness} percent wet`}
+              className="track-weather__row"
+              data-rainfall={percent}
+              data-sector={sector}
+              key={sector}
+              role="listitem"
+              title={`S${sector} · Rain +${minutes} min ${percent}% · Surface now ${wetness}% wet`}
             >
-              {Array.from({ length: 10 }, (_, segment) => {
-                const segmentProgress = Math.max(0, Math.min(1, percent / 10 - segment));
-                return <i aria-hidden="true" key={segment} style={{ "--segment-progress": `${Math.round(segmentProgress * 100)}%` } as CSSProperties} />;
-              })}
-            </span>
-            <strong>{percent}<small>%</small></strong>
-          </div>
-        );
-      })}
+              <b className="track-weather__sector-label">S{sector}</b>
+              <span
+                aria-label={`Sector ${sector} rainfall ${percent} percent`}
+                aria-valuemax={100}
+                aria-valuemin={0}
+                aria-valuenow={percent}
+                className="track-weather__bar"
+                role="progressbar"
+              >
+                {Array.from({ length: 10 }, (_, segment) => {
+                  const segmentProgress = Math.max(0, Math.min(1, percent / 10 - segment));
+                  return <i aria-hidden="true" key={segment} style={{ "--segment-progress": `${Math.round(segmentProgress * 100)}%` } as CSSProperties} />;
+                })}
+              </span>
+              <strong>{percent}<small>%</small></strong>
+              <span className="track-weather__water">{wetness}% wet</span>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -181,12 +198,6 @@ export function RaceMap({ startPhase, lightsOn, qualifyingState = null }: { star
   const servingPenaltyHold = selectedCar?.pitServicePhase === "PENALTY_HOLD" || selectedCar?.pitServicePhase === "STOP_GO_HOLD";
   const penaltyHoldElapsed = selectedCar?.penaltyHoldElapsedSeconds ?? 0;
   const penaltyHoldTarget = selectedCar?.penaltyHoldSeconds ?? 0;
-  const sectorRainfall = ([1, 2, 3] as const).map((sector) => (
-    snapshot?.weather.sectors?.find((candidate) => candidate.sector === sector)?.rainIntensity
-      ?? snapshot?.weather.rainIntensity
-      ?? 0
-  )) as [number, number, number];
-
   useEffect(() => {
     qualifyingRef.current = qualifyingState;
     qualifyingPositionsRef.current = new Map(
@@ -311,8 +322,8 @@ export function RaceMap({ startPhase, lightsOn, qualifyingState = null }: { star
 
         weather.surfaceZones?.forEach((zone) => {
           const effectiveWater = Math.min(1, zone.wetness * (1 - zone.dryingLine * 0.45) + zone.standingWater * 0.22);
-          if (effectiveWater < 0.035) return;
-          const color = effectiveWater > 0.64 ? 0x245bff : effectiveWater > 0.27 ? 0x398cff : 0xf4f7f8;
+          if (effectiveWater < 0.035 && zone.rainIntensity < 0.005) return;
+          const color = zone.rainIntensity >= 0.005 ? 0x72deff : 0x5684da;
           const samples = Math.max(2, Math.ceil((zone.endDistance - zone.startDistance) / 24));
           for (let index = 0; index <= samples; index += 1) {
             const distance = zone.startDistance + ((zone.endDistance - zone.startDistance) * index) / samples;
@@ -320,7 +331,7 @@ export function RaceMap({ startPhase, lightsOn, qualifyingState = null }: { star
             if (index === 0) surfaceLayer.moveTo(point.x, point.y);
             else surfaceLayer.lineTo(point.x, point.y);
           }
-          surfaceLayer.stroke({ width: 6, color, alpha: 0.22 + effectiveWater * 0.58, cap: "round", join: "round" });
+          surfaceLayer.stroke({ width: 6, color, alpha: 0.32 + Math.max(effectiveWater, zone.rainIntensity) * 0.62, cap: "round", join: "round" });
         });
       }
 
@@ -728,7 +739,9 @@ export function RaceMap({ startPhase, lightsOn, qualifyingState = null }: { star
         } else if (snapshot) {
           battleLayer.clear();
           drawRaceControl(snapshot.raceControl, snapshot.yellowSector);
-          const spatialWeatherKey = `${snapshot.weather.condition}:${snapshot.weather.radarCells?.map((cell) => Math.round(cell.rainIntensity * 20)).join("") ?? ""}:${snapshot.weather.surfaceZones?.map((zone) => Math.round((zone.wetness + zone.standingWater) * 20)).join("") ?? ""}`;
+          const spatialWeatherKey = snapshot.weather.surfaceZones?.map((zone) =>
+            `${Math.round(zone.rainIntensity * 100)}/${Math.round((zone.wetness + zone.standingWater) * 100)}`
+          ).join(",") ?? "clear";
           if (spatialWeatherKey !== lastSpatialWeatherKey) {
             lastSpatialWeatherKey = spatialWeatherKey;
             drawSpatialWeather(snapshot.weather);
@@ -941,13 +954,7 @@ export function RaceMap({ startPhase, lightsOn, qualifyingState = null }: { star
       {!isQualifying && <aside className="track-intelligence-rail" aria-label="Circuit radio, race control and sector rainfall">
         <TeamRadioOverlay />
         <RaceControlsPanel snapshot={snapshot} />
-        <div aria-label="Sector rainfall" aria-live="polite" className="track-weather">
-          <header className="track-weather__header">
-            <span><Droplets aria-hidden="true" size={15} /> WEATHER</span>
-            <div><strong>SECTOR RAINFALL</strong></div>
-          </header>
-          <SectorRainfallBars rainfall={sectorRainfall} />
-        </div>
+        {snapshot && <SectorRainfall key={snapshot.seed} snapshot={snapshot} length={circuit.lengthMeters} />}
       </aside>}
       {isQualifying && <aside
         aria-label="Qualifying circuit information"

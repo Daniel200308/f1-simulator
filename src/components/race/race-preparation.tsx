@@ -131,16 +131,16 @@ function Outlook({ forecast, briefing }: { forecast: Forecast; briefing: RaceBri
   const [cursor, setCursor] = useState(() => forecast.find(isRain)?.completedLaps ?? 0);
   const finish = forecast.length - 1;
   const point = forecast[cursor];
-  const reading = `${cursor === 0 ? "START" : `L${cursor}`} · +${Math.round(point.minutesAhead)} min · ${label(point.condition)} · ${percent(point.rainProbability)}`;
+  const reading = `${cursor === 0 ? "START" : `L${cursor}`} · +${Math.round(point.minutesAhead)} min · ${label(point.condition)} · ${percent(point.rainIntensity)}`;
   return <section className={styles.outlook} aria-label="Race weather forecast">
     <header>
-      <div><h2>Rain probability</h2>Estimated lap times · {Math.round(forecast[finish].minutesAhead)} min to finish</div>
+      <div><h2>Rain intensity</h2>Estimated lap times · {Math.round(forecast[finish].minutesAhead)} min to finish</div>
       <strong><WeatherIcon condition={point.condition} />{reading}</strong>
     </header>
     <div className={styles.plot}>
       <div className={styles.axis}><span>100%</span><span>50%</span><span>0%</span></div>
       <div className={styles.chart}>
-        {forecast.map((sample) => <i key={sample.completedLaps} style={{ height: percent(sample.rainProbability) }} data-selected={sample === point} />)}
+        {forecast.map((sample) => <i key={sample.completedLaps} style={{ height: percent(sample.rainIntensity) }} data-selected={sample === point} />)}
         <span style={{ left: `${(cursor + 0.5) / forecast.length * 100}%` }} />
         <input aria-label="Inspect forecast at end of lap" aria-valuetext={reading} type="range" min={0} max={finish} value={cursor} onChange={(e) => setCursor(Number(e.target.value))} />
       </div>
@@ -206,8 +206,8 @@ export function RacePreparation({ state, gridPenalty, onSelectSet, onStart, util
         <span>Air<b>{weather.airTemperature.toFixed(1)}°C</b></span>
         <span>Wetness<b>{percent(weather.trackWetness)}</b></span>
         <span className={styles.trend}>Race forecast<b>{rain ? rain.completedLaps === 0 ? "Rain at start" : `Rain near L${rain.completedLaps}` : "No rain expected"}</b></span>
-        <span className={styles.spark} aria-hidden>{forecast.map((p) => <i key={p.completedLaps} style={{ height: percent(p.rainProbability) }} />)}</span>
-        <span>Peak chance<b>{percent(Math.max(...forecast.map((p) => p.rainProbability)))}</b></span>
+        <span className={styles.spark} aria-hidden>{forecast.map((p) => <i key={p.completedLaps} style={{ height: percent(p.rainIntensity) }} />)}</span>
+        <span>Peak rain<b>{percent(Math.max(...forecast.map((p) => p.rainIntensity)))}</b></span>
         {page !== "Weather" && <ChevronRight aria-hidden size={18} />}
       </button>
       {page === "Strategy" && <div className={styles.pair}>{drivers.map((driver) => (

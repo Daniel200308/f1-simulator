@@ -8,7 +8,7 @@ import { DRIVER_BY_ID, playerCarIdsFor, TEAM_BY_ID } from "@/fixtures/grid";
 import { calculateStrategyIntelligence, type StrategyScenario } from "@/simulation/strategy-intelligence";
 import { buildRaceStrategyPlans, type RacePitTarget, type RaceStrategyPlan } from "@/simulation/race-strategy-plans";
 import { circuitById } from "@/simulation/track";
-import { raceForecast } from "@/simulation/weather";
+import { raceForecast, summarizeWeatherSectors } from "@/simulation/weather";
 import { StintTrack } from "./race-preparation";
 import { TyreBadge } from "./tyre-badge";
 import styles from "./strategy-intelligence-panel.module.css";
@@ -42,9 +42,17 @@ function useRaceForecast(snapshot: RaceSnapshot, car: RaceCarState) {
   // Sample the radar at ten-second intervals, accounting for the part of this lap already driven.
   const now = Math.floor(snapshot.elapsedTime / 10) * 10;
   const progress = Math.floor(10 * car.lapDistance / circuit.lengthMeters) / 10;
-  return useMemo(() => raceForecast(snapshot.seed, {
-    totalLaps: laps, referenceLapSeconds: circuit.referenceLapSeconds,
-  }, now, progress), [snapshot.seed, now, progress, laps, circuit.referenceLapSeconds]);
+  const forecast = useMemo(() => raceForecast(snapshot.seed, {
+    totalLaps: laps, lengthMeters: circuit.lengthMeters, referenceLapSeconds: circuit.referenceLapSeconds,
+  }, now, progress), [snapshot.seed, now, progress, laps, circuit]);
+  const { weather } = snapshot;
+  const current = {
+    ...forecast[0],
+    condition: weather.condition,
+    rainIntensity: weather.rainIntensity,
+    sectorRain: summarizeWeatherSectors(weather).map((sector) => sector.rainIntensity),
+  };
+  return [current, ...forecast.slice(1)];
 }
 
 function RaceOutlook({ snapshot, car, advice, forecast }: Pick<StrategyIntelligencePanelProps, "snapshot" | "car"> & {
@@ -65,15 +73,15 @@ function RaceOutlook({ snapshot, car, advice, forecast }: Pick<StrategyIntellige
       <span>Rain expected<b>{firstRain ? lapLabel(firstRain) : "None"}</b></span>
     </div>
     <section className={styles.forecast}>
-      <header><h3>Rain probability</h3>
-        <strong>{lapLabel(selected)} · +{Math.round(selected.minutesAhead)} min · {condition(selected.condition)} · {percent(selected.rainProbability)}</strong>
+      <header><h3>Rain intensity</h3>
+        <strong>{lapLabel(selected)} · +{Math.round(selected.minutesAhead)} min · {condition(selected.condition)} · {percent(selected.rainIntensity)}</strong>
       </header>
       <div className={styles.plot}>
         <div><span>100%</span><span>50%</span><span>0%</span></div>
         <div className={styles.bars}>
-          {forecast.map((point) => <i key={point.completedLaps} data-active={point === selected} style={{ height: percent(point.rainProbability) }} />)}
+          {forecast.map((point) => <i key={point.completedLaps} data-active={point === selected} style={{ height: percent(point.rainIntensity) }} />)}
           <input aria-label="Inspect remaining race forecast" type="range" min={0} max={laps} value={selected.completedLaps}
-            aria-valuetext={lapLabel(selected) + ", " + percent(selected.rainProbability) + " rain"}
+            aria-valuetext={lapLabel(selected) + ", " + percent(selected.rainIntensity) + " rain"}
             onChange={(event) => setOffset(Number(event.target.value))} />
         </div>
       </div>
@@ -83,9 +91,14 @@ function RaceOutlook({ snapshot, car, advice, forecast }: Pick<StrategyIntellige
       </div>
       <small>Estimated lap ends at reference pace · Updated every 10 race seconds</small>
     </section>
-    <div className={styles.sectors}>{weather.sectors?.map((sector) =>
-      <div key={sector.sector}><b>S{sector.sector}</b> {condition(sector.condition)} <strong>{percent(sector.wetness)} wet</strong>
-        <i><b style={{width: percent(sector.wetness)}} /></i></div>)}</div>
+    <div className={styles.sectors}>{summarizeWeatherSectors(weather).map((sector) => {
+      const rain = selected.sectorRain[sector.sector - 1];
+      return <div key={sector.sector}>
+        <b>S{sector.sector} · {lapLabel(selected)}</b> <strong>{percent(rain)} rain</strong>
+        <i><b style={{ width: percent(rain) }} /></i>
+        <small>Now · {selected.completedLaps > 0 && `${percent(sector.rainIntensity)} rain · `}{percent(sector.wetness)} wet</small>
+      </div>;
+    })}</div>
     <p className={styles.hint}><CloudRain size={18} />{advice}</p>
   </div>;
 }

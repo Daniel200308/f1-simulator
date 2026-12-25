@@ -1,3 +1,4 @@
+import { wetCompound } from "@/simulation/weather-surface";
 import type { RaceControlStatus, TyreCompound, TyreSetState, WeatherState } from "@/domain/race";
 
 export type RaceStrategyPlanId = "A" | "B" | "C";
@@ -73,13 +74,6 @@ function clamp(value: number, minimum: number, maximum: number): number {
 function round(value: number, digits = 1): number {
   const scale = 10 ** digits;
   return Math.round((value + Number.EPSILON) * scale) / scale;
-}
-
-function wetCompound(weather: WeatherState): TyreCompound | null {
-  const standingWater = Math.max(0, ...(weather.surfaceZones?.map((zone) => zone.standingWater) ?? [0]));
-  if (weather.trackWetness >= 0.66 || standingWater >= 0.16 || weather.condition === "HEAVY_RAIN") return "WET";
-  if (weather.trackWetness >= 0.17 || weather.rainIntensity >= 0.14 || weather.condition === "LIGHT_RAIN") return "INTERMEDIATE";
-  return null;
 }
 
 function setAvailable(sets: readonly TyreSetState[], compound: TyreCompound): boolean {

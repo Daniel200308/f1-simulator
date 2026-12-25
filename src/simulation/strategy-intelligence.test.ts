@@ -134,6 +134,18 @@ describe("strategy intelligence 3.0", () => {
     expect(input).toEqual(before);
   });
 
+  it("keeps wet tyres out of immediate pit calls on dry asphalt despite incoming rain", () => {
+    const weather = { ...dryWeather, forecast: [dryWeather.forecast![0], ...sustainedRain.forecast!.slice(1)] };
+    const assessment = calculateStrategyIntelligence(context({ weather }, {
+      currentLap: 14, tyreLife: 30, tyreAgeLaps: 13,
+    }), "player");
+    expect(assessment.liveStrategy.crossover.expectedWetLaps).toBeGreaterThan(0);
+    for (const call of assessment.scenarios) {
+      expect(["WET", "INTERMEDIATE"]).not.toContain(call.compound);
+      expect(call.weatherOpportunity.state).toBe("NONE");
+    }
+  });
+
   it("recommends boxing for a sustained intermediate crossover", () => {
     const assessment = calculateStrategyIntelligence(context(
       { weather: sustainedRain },

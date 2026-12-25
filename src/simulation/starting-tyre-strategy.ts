@@ -1,3 +1,4 @@
+import { wetCompound } from "@/simulation/weather-surface";
 import type { TyreCompound, WeatherState, WeekendTyreUsage } from "@/domain/race";
 import { DRIVER_BY_ID } from "@/fixtures/grid";
 import { FIA_2026_STANDARD_TYRE_ALLOCATION, remainingWeekendTyreUses } from "@/simulation/tyre-allocation";
@@ -37,7 +38,7 @@ function noise(seed: number, key: string): number {
   return ((value >>> 0) / 0xffff_ffff) * 2 - 1;
 }
 
-function doctrineFor(seed: number, teamId: string): RaceStartDoctrine {
+export function doctrineFor(seed: number, teamId: string): RaceStartDoctrine {
   const doctrines: readonly RaceStartDoctrine[] = ["ATTACK", "BALANCED", "LONG_STINT", "SPLIT_COVERAGE"];
   return doctrines[(hashText(teamId) + (seed >>> 5)) % doctrines.length];
 }
@@ -51,15 +52,7 @@ function rainSoon(weather: WeatherState): boolean {
     || (weather.forecast?.some((point) => point.minutesAhead <= 10 && point.rainProbability * point.rainIntensity >= 0.22) ?? false);
 }
 
-function wetStartCompound(weather: WeatherState): TyreCompound | null {
-  const standingWater = weather.surfaceZones?.reduce((total, zone) => total + zone.standingWater, 0) ?? 0;
-  const averageStandingWater = standingWater / Math.max(1, weather.surfaceZones?.length ?? 0);
-  if (weather.trackWetness >= 0.58 || weather.rainIntensity >= 0.68 || averageStandingWater >= 0.2) return "WET";
-  if (weather.trackWetness >= 0.13 || weather.rainIntensity >= 0.12 || averageStandingWater >= 0.035) return "INTERMEDIATE";
-  return null;
-}
-
-function projectedStint(compound: TyreCompound, doctrine: RaceStartDoctrine): readonly [number, number] {
+export function projectedStint(compound: TyreCompound, doctrine: RaceStartDoctrine): readonly [number, number] {
   const doctrineOffset = doctrine === "LONG_STINT" ? 3 : doctrine === "ATTACK" ? -2 : 0;
   if (compound === "SOFT") return [Math.max(9, 13 + doctrineOffset), Math.max(14, 18 + doctrineOffset)];
   if (compound === "MEDIUM") return [19 + doctrineOffset, 27 + doctrineOffset];
@@ -112,7 +105,7 @@ export function buildRaceStartingTyrePlan(input: RaceStartingTyrePlanInput): Rea
     if (!teamId) return;
     teamCars.set(teamId, [...(teamCars.get(teamId) ?? []), carId]);
   });
-  const wetTarget = wetStartCompound(input.weather);
+  const wetTarget = wetCompound(input.weather);
 
   return Object.fromEntries(input.gridOrder.map((carId, index) => {
     const driver = DRIVER_BY_ID.get(carId);

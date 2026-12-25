@@ -148,6 +148,12 @@ function riskLevel(score: number): StrategyRiskLevel {
   return "LOW";
 }
 
+function hasWeatherCrossover({ crossover }: LiveStrategyAssessment): boolean {
+  return crossover.shouldPit && [crossover.currentCompound, crossover.recommendedCompound].some(
+    (compound) => compound === "WET" || compound === "INTERMEDIATE",
+  );
+}
+
 function scenarioTyreRisk(
   car: StrategyIntelligenceCar,
   live: LiveStrategyAssessment,
@@ -159,7 +165,7 @@ function scenarioTyreRisk(
   const lifeAfterExtension = Math.max(0, car.tyreLife - extensionLaps * COMPOUND_WEAR_PER_LAP[car.tyreCompound]);
   const ageRisk = clamp((car.tyreAgeLaps - 10) / 30, 0, 0.55);
   const lifeRisk = clamp((58 - lifeAfterExtension) / 48, 0, 0.9);
-  const weatherMismatch = live.crossover.shouldPit && live.crossover.recommendedCompound !== car.tyreCompound;
+  const weatherMismatch = hasWeatherCrossover(live);
   let score = isImmediateStop ? 0.1 : 0.08 + ageRisk + lifeRisk;
   if (weatherMismatch && !isImmediateStop) score += 0.52;
   if (kind === "UNDERCUT") score += 0.08;
@@ -233,7 +239,7 @@ function weatherOpportunity(
   live: LiveStrategyAssessment,
   kind: StrategyScenarioKind,
 ): StrategyOpportunity {
-  if (!live.crossover.shouldPit) {
+  if (!hasWeatherCrossover(live)) {
     return { state: "NONE", valueSeconds: 0, reason: "No tyre crossover currently repays a stop." };
   }
   const captures = kind === "BOX_NOW" || kind === "UNDERCUT";
@@ -328,12 +334,7 @@ function buildDrafts(
   const currentWearPenalty = remainingLaps * (Math.max(0, 58 - car.tyreLife) * 0.022 + car.tyreAgeLaps * 0.008);
   const futureStopLoss = needsLaterStop ? estimateLivePitLossSeconds("GREEN") : 0;
   const baseStayTime = currentEstimate.projectedRaceSeconds + currentWearPenalty + futureStopLoss;
-  const weatherCrossover = live.crossover.shouldPit && (
-    live.crossover.recommendedCompound === "INTERMEDIATE"
-      || live.crossover.recommendedCompound === "WET"
-      || car.tyreCompound === "INTERMEDIATE"
-      || car.tyreCompound === "WET"
-  );
+  const weatherCrossover = hasWeatherCrossover(live);
   const emergencyStopRequired = (car.damageLevel ?? 0) >= 0.25
     || (car.powerUnitTemperature ?? 0) >= 125
     || (car.gearboxTemperature ?? 0) >= 120
@@ -342,8 +343,7 @@ function buildDrafts(
   const prematureDryStop = context.raceControl === "GREEN"
     && !weatherCrossover
     && !emergencyStopRequired
-    && car.tyreAgeLaps < 5
-    && car.tyreLife > 75
+    && car.tyreLife > 65
     && remainingLaps > 30;
   // A fresh set fitted at the start of a dry race normally creates an extra
   // stop later. Price that lost track position so the model does not propose
@@ -353,7 +353,7 @@ function buildDrafts(
   const targetSetAvailable = car.tyreSets.some((set) =>
     set.compound === targetCompound && (set.status === "AVAILABLE" || set.status === "RESERVED"),
   );
-  const boxAvailable = live.pitLoss.available && targetSetAvailable;
+  const boxAvailable = live.pitLoss.available && live.recommendedCompound !== null && targetSetAvailable;
   const currentGap = gapToLeader(context, car);
 
   return SCENARIO_ORDER.map((kind) => {
@@ -383,7 +383,7 @@ function buildDrafts(
       confidence += needsLaterStop ? -0.04 : 0.07;
     } else if (kind === "UNDERCUT") {
       feasible = boxAvailable && car.racePosition > 1;
-      const weatherTacticalPenalty = live.crossover.shouldPit ? 1.4 : 0;
+      const weatherTacticalPenalty = weatherCrossover ? 1.4 : 0;
       projectedRemainingTime = baseBoxTime + pitTrafficPenalty + 0.45 + weatherTacticalPenalty - live.battle.undercutGainSeconds;
       predictedRejoinPosition = live.rejoin.position;
       confidence += live.battle.undercutViable ? 0.04 : -0.16;
