@@ -1,5 +1,6 @@
 "use client";
 
+import { CarNumber } from "./car-number";
 import { TyreLetter } from "./tyre-badge";
 import type { CSSProperties } from "react";
 
@@ -45,7 +46,7 @@ function CarCard({ car, selected, predictedPitPosition }: { car: RaceCarState; s
           <span className="car-position">—</span>
           <div className="car-card__identity"><strong title={driver.name}>{driver.name}</strong></div>
           <span className="status-chip status-chip--out">OUT</span>
-          <span className="car-number">#{driver.number.toString().padStart(2, "0")}</span>
+          <CarNumber number={driver.number} className="car-number" />
         </div>
         <div className="car-card__out-state">
           <strong>{reason}</strong>
@@ -85,7 +86,7 @@ function CarCard({ car, selected, predictedPitPosition }: { car: RaceCarState; s
         <span className="car-position">P{car.racePosition}</span>
         <div className="car-card__identity"><strong title={driver.name}>{driver.name}</strong></div>
         <span className={`status-chip status-chip--${car.battleStatus.toLowerCase()}`} title={`${car.battleStatus.replaceAll("_", " ")} · ${car.racingLineMode.replaceAll("_", " ")}`}>{tacticalLabel}</span>
-        <span className="car-number">#{driver.number.toString().padStart(2, "0")}</span>
+        <CarNumber number={driver.number} className="car-number" />
       </div>
       <div className="car-kpi-rail">
         <div className="speed-metric" style={{ "--speed": `${Math.min(100, car.currentSpeed / 3.6)}%` } as CSSProperties}><span>SPEED</span><strong>{Math.round(car.currentSpeed)}</strong><small>km/h</small></div>

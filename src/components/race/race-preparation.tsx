@@ -1,5 +1,6 @@
 "use client";
 
+import { CarNumber } from "./car-number";
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowRight, Check, ChevronRight, Cloud, CloudRain, Flag, ListOrdered, Route, Sun, Umbrella } from "lucide-react";
 
@@ -77,7 +78,7 @@ function DriverPlan({ carId, position, state, selection, plan, options, onSelect
     <header>
       <strong>P{position}</strong>
       <h2>{driver.name}</h2>
-      <span>#{driver.number}</span>
+      <CarNumber number={driver.number} />
     </header>
     <div className={styles.picker}>
       <div className={styles.caption}>Starting tyre <b>{selection.compound} · SET {selection.setNumber} · {selection.condition}%</b></div>

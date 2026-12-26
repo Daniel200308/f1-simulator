@@ -114,6 +114,7 @@ const DRIVER_QUALIFYING_OPENERS = [
 ] as const;
 
 const QUALIFYING_ADVANCED_REACTIONS = [
+  "Saw the line and held my breath. Tell me that one counts!",
   "Yes! We delivered that when the pressure came on.",
   "That is a proper response; I am really happy with that lap.",
   "Good, we are through. I had to commit fully to make that one stick.",
@@ -129,6 +130,7 @@ const QUALIFYING_ADVANCED_REACTIONS = [
 ] as const;
 
 const QUALIFYING_ELIMINATED_REACTIONS = [
+  "I knew it at the apex. I had to catch the rear and the clock kept running.",
   "Damn it, that hurts. We had more pace than this result shows.",
   "No, that is brutal. I am angry because the lap was there for us.",
   "That is so frustrating. We cannot keep leaving the decisive lap this late.",
@@ -358,9 +360,10 @@ type SetupVoice = "FRONT" | "DRAG" | "PLATFORM" | "REAR" | "COOLING" | "COOLING_
 const SETUP_VOICES: Readonly<Record<SetupVoice, { driver: readonly string[] }>> = {
   FRONT: {
     driver: [
-      "I need a second bite of steering through Copse",
+      "I'm asking for the apex twice with the steering wheel",
+      "I keep adding steering at the apex and the nose just keeps going straight",
       "the front washes wide when the speed stays in the car",
-      "Maggotts asks for more front authority than I have",
+      "I need the front to bite on the second change of direction",
       "the quick entries are making me wait before I can commit",
       "I am opening the steering too early to save the front tyre",
       "the car rotates in the slow stuff, then runs out of nose at speed",
@@ -368,7 +371,8 @@ const SETUP_VOICES: Readonly<Record<SetupVoice, { driver: readonly string[] }>> 
   },
   DRAG: {
     driver: [
-      "the car is planted, but it feels expensive down Hangar Straight",
+      "I've got my foot flat and it feels like I'm still towing the garage",
+      "I can take the quick corner flat, then I hit a wall of drag on the straight",
       "I am reaching the straight with good traction and still losing speed",
       "the balance is safe, although the car feels heavy in a straight line",
       "I can attack the corners, but we are carrying too much resistance",
@@ -378,6 +382,7 @@ const SETUP_VOICES: Readonly<Record<SetupVoice, { driver: readonly string[] }>> 
   },
   PLATFORM: {
     driver: [
+      "I turn left and the car is still finishing the right-hander",
       "the car takes a moment to settle when I change direction",
       "I get the first response, then the platform keeps moving underneath me",
       "the quick left-right sequence is asking for more support",
@@ -388,6 +393,7 @@ const SETUP_VOICES: Readonly<Record<SetupVoice, { driver: readonly string[] }>> 
   },
   REAR: {
     driver: [
+      "one brush of the kerb and I'm looking at the apex through the side of the cockpit",
       "the rear snaps when I touch the kerb and release the brake",
       "I have rotation, but it arrives too suddenly on corner entry",
       "the car is lively over the kerbs and I cannot lean on the rear",
@@ -398,6 +404,7 @@ const SETUP_VOICES: Readonly<Record<SetupVoice, { driver: readonly string[] }>> 
   },
   COOLING: {
     driver: [
+      "the temperature light is my braking marker now, I have to lift that early",
       "the temperatures are climbing before I finish the representative lap",
       "I have the balance, but the car will not hold it once the heat builds",
       "the thermal warning comes in just as I start to push",
@@ -408,6 +415,7 @@ const SETUP_VOICES: Readonly<Record<SetupVoice, { driver: readonly string[] }>> 
   },
   COOLING_DRAG: {
     driver: [
+      "we could close the cooling up a touch and get some speed back",
       "the temperatures are easy and the car feels a little blunt on the straight",
       "I have plenty of thermal margin and not enough free speed",
       "the car stays cool even when I push, so we may be carrying spare opening",
@@ -418,6 +426,7 @@ const SETUP_VOICES: Readonly<Record<SetupVoice, { driver: readonly string[] }>> 
   },
   BALANCED: {
     driver: [
+      "I can pick a seam in the tarmac and put the front wheel right on it",
       "the car is neutral enough that I can focus on the tyre",
       "nothing is shouting at me; the lap is mostly about execution now",
       "the balance stays with me from entry to traction",

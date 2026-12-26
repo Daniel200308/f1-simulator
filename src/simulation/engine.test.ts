@@ -124,7 +124,7 @@ describe("race simulation", () => {
     };
 
     state = stepSnapshot(state);
-    expect(state.cars.find((car) => car.carId === targetId)).toMatchObject({ incidentStatus: "SPUN", incidentTimer: 0.5 });
+    expect(state.cars.find((car) => car.carId === targetId)).toMatchObject({ incidentStatus: "SPUN", incidentTimer: 0.5, totalDistance: 1000, currentSpeed: 0 });
 
     state = {
       ...state,
@@ -134,6 +134,24 @@ describe("race simulation", () => {
     };
     state = stepSnapshot(state);
     expect(state.cars.find((car) => car.carId === targetId)?.incidentStatus).toBe("RUNNING");
+  });
+
+  it("holds a beached car at the incident under VSC and retires it after failed recovery", () => {
+    const initial = createInitialSnapshot(2);
+    const targetId = initial.cars[0].carId;
+    let state: RaceSnapshot = {
+      ...initial, status: "RUNNING", raceControl: "VSC", raceControlTimer: 28, yellowSector: 1,
+      activeIncident: { carId: targetId, distanceMeters: 1000, cornerName: "Test bend", cornerNumber: 1, sector: 1, status: "SPUN" },
+      cars: initial.cars.map((car, i) => i === 0 ? {
+        ...car, totalDistance: 1000, lapDistance: 1000, currentSpeed: 200,
+        incidentStatus: "SPUN", incidentTimer: 0.25, incidentStartedAt: 0,
+      } : car),
+    };
+    state = stepSnapshot(state);
+    expect(state.cars[0]).toMatchObject({ totalDistance: 1000, currentSpeed: 0, finished: false });
+    state = stepSnapshot(stepSnapshot(state));
+    expect(state.cars[0]).toMatchObject({ totalDistance: 1000, finished: true, finishTime: null, incidentStatus: "RETIRED" });
+    expect(state.events.some((event) => event.carId === targetId && event.message.includes("unable to restart"))).toBe(true);
   });
 
   it("applies a complete qualifying order to the compact race grid", () => {

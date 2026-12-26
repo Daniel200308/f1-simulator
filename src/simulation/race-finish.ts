@@ -7,7 +7,12 @@ export function classifiedFieldHasFinished(cars: readonly RaceCarState[]): boole
     .every((car) => car.finished && car.finishTime !== null);
 }
 
-/** Driver markers clear only after the last classified runner crosses the line. */
+/** The circuit layer closes after classification. Individual finishers clear sooner. */
 export function shouldShowDriverMarkers(status: RaceStatus): boolean {
   return status !== "FINISHED";
+}
+
+
+export function hasLiveMarker(car: Pick<RaceCarState, "finished" | "incidentStatus">): boolean {
+  return !car.finished && car.incidentStatus !== "RETIRED";
 }

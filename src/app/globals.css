@@ -2266,3 +2266,5 @@ html[data-pitwall-reduced-motion="true"] *::after { scroll-behavior: auto !impor
   .race-surface .track-weather__header button { padding: 4px 3px; font-size: 9px; }
   .race-surface .track-weather__bar { gap: 1px; }
 }
+
+.number-plate { display:inline-grid; place-items:center; min-width:2em; padding:.15em .35em; border:1px solid currentColor; border-radius:3px; font-style:italic; font-weight:900; line-height:1.05; font-variant-numeric:tabular-nums; }

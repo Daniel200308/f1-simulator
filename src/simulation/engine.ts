@@ -1,7 +1,7 @@
 import type { EnergyDeploymentMode, EnergyManagementContext, EnergySystemState } from "@/domain/energy";
 import type { ActiveAeroMode, ActiveIncident, BattleStatus, CoolingMode, DamageScenario, DriverMoment, EnergyMode, EnergyState, PaceMode, PitStopIssue, RaceCarState, RaceControlStatus, RaceEvent, RaceReliabilityInput, RaceSnapshot, RaceStatus, RacingLineMode, RadioMessage, TeamOrderType, TyreCompound, TyreMode, TyreSetState, TyreTemperatureState, WeatherState, WeekendTyreInventory, WeekendTyreUsage } from "@/domain/race";
 import { DEFAULT_PLAYER_TEAM_ID, DRIVER_BY_ID, DRIVERS, TEAM_BY_ID } from "@/fixtures/grid";
-import { weatherSurfaceSignal } from "@/simulation/weather-surface";
+import { targetWetCompound, weatherSurfaceSignal } from "@/simulation/weather-surface";
 import { buildAiStrategyDecision } from "@/simulation/ai-strategy";
 import { pitMistakeRiskBias, raceIncidentRiskMultiplier } from "@/simulation/driver-risk";
 import { ENERGY_SYSTEM_CONFIG, energyProfileForTeam, normalizeEnergyMode } from "@/simulation/energy/energy-config";
@@ -169,7 +169,7 @@ function createTyreSets(carId: string, fittedCompound: TyreCompound, usedCounts:
  * usable set of the compound is chosen.
  */
 function reserveTyreSet(car: RaceCarState, compound: TyreCompound, tyreSetId?: string): RaceCarState {
-  const released = car.tyreSets.map((set) => set.status === "RESERVED" ? { ...set, status: "AVAILABLE" as const } : set);
+  const released = car.tyreSets.map((set) => set.status === "RESERVED" ? { ...set, status: set.lapsUsed > 0 ? "USED" as const : "AVAILABLE" as const } : set);
   const usable = released.filter((set) => set.compound === compound && (set.status === "AVAILABLE" || set.status === "USED"));
   const candidate = (tyreSetId ? usable.find((set) => set.id === tyreSetId) : undefined)
     ?? [...usable].sort((a, b) => b.condition - a.condition)[0];
@@ -185,7 +185,7 @@ function reserveTyreSet(car: RaceCarState, compound: TyreCompound, tyreSetId?: s
 function releaseReservedTyreSet(car: RaceCarState): RaceCarState {
   return {
     ...car,
-    tyreSets: car.tyreSets.map((set) => set.status === "RESERVED" ? { ...set, status: "AVAILABLE" as const } : set),
+    tyreSets: car.tyreSets.map((set) => set.status === "RESERVED" ? { ...set, status: set.lapsUsed > 0 ? "USED" as const : "AVAILABLE" as const } : set),
     scheduledPitCompound: null,
     scheduledPitTyreSetId: null,
   };
@@ -676,7 +676,7 @@ export function buildOperationalRadio(
     const momentCall = momentTransition && raceControl === "GREEN" ? driverMomentRadioCallFor(currentMoment) : null;
     if (momentCall) {
       messages.push({
-        id: `${tick}-${car.carId}-operations-radio-moment-driver`,
+        id: `${tick}-${car.carId}-operations-radio-moment-driver-${momentCall.situation}`,
         elapsedTime,
         carId: car.carId,
         source: "DRIVER",
@@ -696,7 +696,7 @@ export function buildOperationalRadio(
     const controlCall = controlRadioCallFor(raceControl, controlContext, car);
     if (controlCall) {
       messages.push({
-        id: `${tick}-${car.carId}-operations-radio-control-driver`,
+        id: `${tick}-${car.carId}-operations-radio-control-driver-${controlCall.situation}`,
         elapsedTime,
         carId: car.carId,
         source: "DRIVER",
@@ -722,14 +722,14 @@ export function buildOperationalRadio(
       ? surfaceZones[Math.min(surfaceZones.length - 1, Math.floor((normalizedDistance / circuit.lengthMeters) * surfaceZones.length))]
       : undefined;
     const localRain = localZone?.rainIntensity ?? weather.rainIntensity;
-    const dryingLine = localZone?.dryingLine ?? Math.max(0, 1 - localWater);
+
     const onDryTyre = DRY_COMPOUNDS.includes(car.tyreCompound);
     const onWetWeatherTyre = car.tyreCompound === "INTERMEDIATE" || car.tyreCompound === "WET";
     // The radio and pit-wall AI must consume the same spatial signal. A dry
     // patch in the car's current sector is not enough to call for slicks while
     // another sector is still wet or rain is still building.
     const surface = weatherSurfaceSignal({ trackWetness: localWater, weather });
-    const dryCrossoverReady = surface.stableDrySurface && localWater <= 0.12 && dryingLine >= 0.68;
+    const dryCrossoverReady = surface.stableDrySurface && localWater <= 0.12;
     const wetRunningSignal = !surface.stableDrySurface
       && (localWater >= 0.08 || localRain >= 0.045 || surface.wetCoverage >= 0.16 || surface.recommendedWetCompound !== null);
 
@@ -755,9 +755,9 @@ export function buildOperationalRadio(
     // Rain in the air before it reaches the surface.
     const rainOnVisor = localRain >= 0.02 && localRain < 0.045 && localWater < 0.05;
     const finalLaps = car.currentLap >= circuit.totalLaps - 2;
-    const strategyWorking = positionChange === 0 && car.pitStops > 0 && car.tyreLife > 68 && car.racePosition <= 6;
+
     const strategyDoubt = car.pitStops > 0 && car.tyreLife < 45 && car.racePosition > 10;
-    const carFeelsGood = car.tyreLife > 76 && car.dirtyAirLoss < 0.002 && car.gapToCarAhead > 3.5;
+
     const lackingPace = car.gapToCarAhead > 4 && car.gapToCarBehind > 4 && car.racePosition > 12;
 
     let source: RadioMessage["source"] = "ENGINEER";
@@ -768,127 +768,122 @@ export function buildOperationalRadio(
      * Anything the driver is reacting to gets the short, emotional call; only the
      * routine reports lower down build a full sentence.
      */
+    let topic = "ENERGY";
+    const call = (input: Pick<Parameters<typeof buildRaceDriverRadio>[0], "situation" | "metric" | "intensity">) => {
+      topic = input.situation;
+      const line = buildRaceDriverRadio({ seed, tick, carIndex, ...input });
+      const corner = nearestCornerAtDistance(car.lapDistance, circuit.id).name;
+      switch (input.situation) {
+        case "AQUAPLANING": return `${line} The wheel goes light at ${corner}.`;
+        case "WET_GRIP": return `${line} I'm on slicks in sector ${car.currentSector}.`;
+        case "DRYING_LINE": return `${line} I'm hunting for puddles to cool these tyres.`;
+        case "TYRE_HOT": return `${line} The dash says ${Math.round(hotTyre)} degrees.`;
+        case "TYRE_WEAR": return `${line} I've done ${Math.floor(car.tyreAgeLaps)} laps on this set.`;
+        case "DIRTY_AIR": return carAhead
+          ? `Right behind ${DRIVER_BY_ID.get(carAhead.driverId)?.shortName ?? "the car ahead"}. Every time I turn in at ${corner} I lose the nose.` : line;
+        default: return line;
+      }
+    };
+    if (car.pitStatus !== "TRACK") return;
     if (localWater >= 0.52) {
       source = "DRIVER";
       priority = "URGENT";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "AQUAPLANING", intensity: "HIGH" });
+      message = call({ situation: "AQUAPLANING", intensity: "HIGH" });
     } else if (onDryTyre && localWater >= 0.2) {
       source = "DRIVER";
       priority = "WARNING";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "WET_GRIP", intensity: "HIGH" });
+      message = call({ situation: "WET_GRIP", intensity: "HIGH" });
     } else if (onWetWeatherTyre && dryCrossoverReady) {
       source = "DRIVER";
       priority = "WARNING";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "DRYING_LINE", intensity: "HIGH" });
+      message = call({ situation: "DRYING_LINE", intensity: "HIGH" });
     } else if (onWetWeatherTyre && (localWater >= 0.24 || localRain >= 0.12 || wetRunningSignal)) {
       source = "DRIVER";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "RAIN_RUNNING", metric: `${surface.state.toLowerCase()} running in sector ${car.currentSector}` });
+      message = call({ situation: "RAIN_RUNNING", metric: `${surface.state.toLowerCase()} running in sector ${car.currentSector}` });
     } else if (localRain >= 0.045 && localWater < 0.14) {
       source = "DRIVER";
       priority = "WARNING";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "RAIN_STARTING", intensity: "HIGH" });
+      message = call({ situation: "RAIN_STARTING", intensity: "HIGH" });
     } else if (surface.recommendedWetCompound === "INTERMEDIATE" && localWater >= 0.1 && localWater < 0.3) {
       source = "DRIVER";
       priority = "WARNING";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "INTER_CROSSOVER", intensity: "HIGH" });
+      message = call({ situation: "INTER_CROSSOVER", intensity: "HIGH" });
     } else if (car.tyreLife < 28) {
       source = "DRIVER";
       priority = "WARNING";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "TYRE_WEAR", intensity: "HIGH" });
+      message = call({ situation: "TYRE_WEAR", intensity: "HIGH" });
     } else if (hotTyre > 112) {
       source = "DRIVER";
       priority = "WARNING";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "TYRE_HOT", intensity: "HIGH" });
+      message = call({ situation: "TYRE_HOT", intensity: "HIGH" });
     } else if (coldTyre < 82 && car.currentLap > 1) {
       source = "DRIVER";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "TYRE_COLD", metric: `coldest corner ${Math.round(coldTyre)} degrees` });
+      message = call({ situation: "TYRE_COLD", metric: `coldest corner ${Math.round(coldTyre)} degrees` });
     } else if (car.paceMode === "ATTACK" && (car.tyreLife < 72 || car.batteryPercent < 32)) {
       source = "DRIVER";
       priority = "WARNING";
       message = car.batteryPercent < 32
-        ? buildRaceDriverRadio({ seed, tick, carIndex, situation: "ATTACK_ENERGY", intensity: "HIGH" })
-        : buildRaceDriverRadio({ seed, tick, carIndex, situation: "ATTACK_TYRE", intensity: "HIGH" });
+        ? call({ situation: "ATTACK_ENERGY", intensity: "HIGH" })
+        : call({ situation: "ATTACK_TYRE", intensity: "HIGH" });
     } else if (car.batteryPercent < 18) {
-      message = `Energy is low at ${Math.round(car.batteryPercent)} percent. Recharge through the next technical section.`;
+      source = "DRIVER";
+      message = `Only ${Math.round(car.batteryPercent)} percent left on the dash. I need a recharge lap before I can attack.`;
     } else if (carAheadClosing) {
       source = "DRIVER";
       priority = "WARNING";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "CAR_AHEAD_CLOSING", metric: `gap falling to ${car.gapToCarAhead.toFixed(2)} seconds`, intensity: "HIGH" });
+      message = call({ situation: "CAR_AHEAD_CLOSING", metric: `gap falling to ${car.gapToCarAhead.toFixed(2)} seconds`, intensity: "HIGH" });
     } else if (carAheadPullingAway) {
       source = "DRIVER";
       priority = "WARNING";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "CAR_AHEAD_PULLING_AWAY", metric: `gap opening to ${car.gapToCarAhead.toFixed(2)} seconds`, intensity: "HIGH" });
+      message = call({ situation: "CAR_AHEAD_PULLING_AWAY", metric: `gap opening to ${car.gapToCarAhead.toFixed(2)} seconds`, intensity: "HIGH" });
     } else if (car.dirtyAirLoss > 0.006 || (car.gapToCarAhead > 0 && car.gapToCarAhead < 1.1)) {
       source = "DRIVER";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "DIRTY_AIR", intensity: "HIGH" });
+      message = call({ situation: "DIRTY_AIR", intensity: "HIGH" });
     } else if (positionChange < 0) {
       // Overtaken since the last routine call.
       source = "DRIVER";
       priority = "WARNING";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "POSITION_LOST", intensity: "HIGH" });
+      message = call({ situation: "POSITION_LOST", intensity: "HIGH" });
     } else if (positionChange > 0) {
       source = "DRIVER";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "POSITION_GAINED", intensity: "HIGH" });
+      message = call({ situation: "POSITION_GAINED", intensity: "HIGH" });
     } else if (heldUpBySlowerCar) {
       source = "DRIVER";
       priority = "WARNING";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "SLOW_CAR_AHEAD", intensity: "HIGH" });
+      message = call({ situation: "SLOW_CAR_AHEAD", intensity: "HIGH" });
     } else if (stuckInTraffic) {
       source = "DRIVER";
       priority = "WARNING";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "TRAFFIC_FRUSTRATION", intensity: "HIGH" });
+      message = call({ situation: "TRAFFIC_FRUSTRATION", intensity: "HIGH" });
     } else if (tyreCallOverdue) {
       source = "DRIVER";
       priority = "WARNING";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "PIT_CALL_LATE", intensity: "HIGH" });
+      message = call({ situation: "PIT_CALL_LATE", intensity: "HIGH" });
     } else if (rainOnVisor) {
       source = "DRIVER";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "FIRST_DROPS", intensity: "HIGH" });
+      message = call({ situation: "FIRST_DROPS", intensity: "HIGH" });
     } else if (finalLaps) {
       source = "DRIVER";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "FINAL_LAPS_PUSH", intensity: "HIGH" });
-    } else if (strategyWorking) {
-      source = "DRIVER";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "STRATEGY_APPROVAL", intensity: "HIGH" });
+      message = call({ situation: "FINAL_LAPS_PUSH", intensity: "HIGH" });
     } else if (strategyDoubt) {
       source = "DRIVER";
       priority = "WARNING";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "STRATEGY_DOUBT", intensity: "HIGH" });
-    } else if (carFeelsGood) {
-      source = "DRIVER";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "CAR_HAPPY", intensity: "HIGH" });
+      message = call({ situation: "STRATEGY_DOUBT", intensity: "HIGH" });
     } else if (lackingPace) {
       source = "DRIVER";
       priority = "WARNING";
-      message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "PACE_COMPLAINT", intensity: "HIGH" });
+      message = call({ situation: "PACE_COMPLAINT", intensity: "HIGH" });
     } else {
-      const situation = (Math.floor(tick / intervalTicks) + index) % 4;
-      if (situation === 0) {
-        message = car.racePosition === 1
-          ? `You are leading. Keep the tyre phase controlled; no need to overwork the exits.`
-          : `Gap ahead ${car.gapToCarAhead.toFixed(3)}. Build the run through Maggotts and prioritise the Hangar exit.`;
-      } else if (situation === 1) {
-        source = "DRIVER";
-        message = buildRaceDriverRadio({ seed, tick, carIndex, situation: "BALANCE", metric: `tyre life ${Math.round(car.tyreLife)} percent` });
-      } else if (situation === 2) {
-        message = `Tyre life ${Math.round(car.tyreLife)} percent, energy ${Math.round(car.batteryPercent)} percent. Current pace is sustainable.`;
-      } else {
-        source = "DRIVER";
-        const underPressure = car.gapToCarBehind < 1.2;
-        message = buildRaceDriverRadio({
-          seed,
-          tick,
-          carIndex,
-          situation: underPressure ? "DEFENDING" : "STABLE",
-          // Being attacked is a reaction; cruising in clear air is a report.
-          intensity: underPressure ? "HIGH" : undefined,
-          metric: underPressure ? undefined : `position P${car.racePosition}`,
-        });
-      }
+      source = "DRIVER";
+      topic = "STINT_CHECK";
+      const compound = car.tyreCompound.toLowerCase();
+      message = car.racePosition === 1
+        ? `Clear track. I've got ${car.gapToCarBehind.toFixed(1)} seconds in hand to look after this ${compound} set.`
+        : `I'm ${car.gapToCarAhead.toFixed(1)} seconds back. The ${compound} set has done ${Math.floor(car.tyreAgeLaps)} laps. I can keep going.`;
     }
 
     messages.push({
-      id: `${tick}-${car.carId}-operations-radio`,
+      id: `${tick}-${car.carId}-operations-radio-${topic}`,
       elapsedTime,
       carId: car.carId,
       source,
@@ -1384,9 +1379,13 @@ function blueFlagRequiredFor(car: RaceCarState, reference: RaceCarState | undefi
 
 function redFlagRestartCompound(weather: WeatherState, car: RaceCarState): TyreCompound {
   if (car.scheduledPitCompound) return car.scheduledPitCompound;
-  const standingWater = Math.max(0, ...(weather.surfaceZones?.map((zone) => zone.standingWater) ?? [0]));
-  if (standingWater >= 0.16 || weather.trackWetness >= 0.72) return "WET";
-  if (weather.trackWetness >= 0.18) return "INTERMEDIATE";
+  const surface = weatherSurfaceSignal({ weather, trackWetness: weather.trackWetness });
+  const wet = targetWetCompound(surface, car.tyreCompound);
+  if (wet) return wet;
+  if (!DRY_COMPOUNDS.includes(car.tyreCompound)) {
+    return car.tyreSets.filter((set) => DRY_COMPOUNDS.includes(set.compound) && set.status === "AVAILABLE")
+      .sort((a, b) => b.condition - a.condition)[0]?.compound ?? car.tyreCompound;
+  }
   return car.tyreCompound;
 }
 
@@ -1430,8 +1429,9 @@ function dryAiServiceFallback(
   const dryCompounds: readonly TyreCompound[] = remaining <= 12 ? ["SOFT", "MEDIUM", "HARD"]
     : remaining > 25 ? ["HARD", "MEDIUM", "SOFT"] : ["MEDIUM", "HARD", "SOFT"];
   for (const compound of dryCompounds) {
-    const replacement = car.tyreSets.find((set) => set.compound === compound && set.status === "AVAILABLE")
-      ?? car.tyreSets.find((set) => set.compound === compound && set.status === "USED");
+    const replacement = car.tyreSets.filter((set) => set.compound === compound
+      && (set.status === "AVAILABLE" || set.status === "USED") && set.condition > 35)
+      .sort((a, b) => b.condition - a.condition)[0];
     if (replacement) return { compound, tyreSetId: replacement.id };
   }
   return null;
@@ -1758,7 +1758,7 @@ function updateIncidents(snapshot: RaceSnapshot, weather: WeatherState, tick: nu
       }
       const location = `T${corner.number} ${corner.name}`;
       const message = incidentStatus === "SPUN"
-        ? `${driver?.shortName ?? car.driverId} ${beachedSpin ? "spun and stopped briefly" : "spun and rejoined"} at ${location} · ${cause}`
+        ? `${driver?.shortName ?? car.driverId} ${beachedSpin ? "spun and stopped briefly" : "spun off line"} at ${location} · ${cause}`
         : incidentStatus === "DAMAGED"
           ? `${driver?.shortName ?? car.driverId} has vehicle damage at ${location} · ${cause} · ${damageScenarioLabel(damageScenario!)}`
           : `${driver?.shortName ?? car.driverId} retired at ${location} · ${cause}`;
@@ -1814,7 +1814,7 @@ function updateIncidents(snapshot: RaceSnapshot, weather: WeatherState, tick: nu
   let safetyCarFormation: SafetyCarFormation | null = null;
 
   if (raceControl === "SAFETY_CAR" && safetyCarPhase !== "NONE") {
-    const leader = [...cars].filter((car) => !car.finished && car.pitStatus === "TRACK").sort((a, b) => a.racePosition - b.racePosition)[0];
+    const leader = [...cars].filter((car) => !car.finished && car.incidentStatus !== "SPUN" && car.pitStatus === "TRACK").sort((a, b) => a.racePosition - b.racePosition)[0];
     if (leader) {
       const safetyCar = advanceSafetyCarPosition({
         previousTotalDistance: snapshot.raceControl === "SAFETY_CAR" ? snapshot.safetyCarDistance : null,
@@ -1910,7 +1910,7 @@ function updateIncidents(snapshot: RaceSnapshot, weather: WeatherState, tick: nu
           return [waveBy.carId, preservedLapsDown * circuit.lengthMeters];
         }));
       const baseFormation = buildSafetyCarFormation(
-        cars,
+        cars.filter((car) => car.incidentStatus !== "SPUN"),
         safetyCar,
         safetyCarPhase,
         activeWaveByIds,
@@ -1952,7 +1952,7 @@ function updateIncidents(snapshot: RaceSnapshot, weather: WeatherState, tick: nu
           return [waveBy.carId, preservedLapsDown * circuit.lengthMeters];
         }));
       safetyCarFormation = buildSafetyCarFormation(
-        cars,
+        cars.filter((car) => car.incidentStatus !== "SPUN"),
         safetyCar,
         safetyCarPhase,
         activeWaveByIds,
@@ -2092,7 +2092,7 @@ function enforceRaceControlOrder(
   for (const previous of previousOrder) {
     const car = byId.get(previous.carId);
     if (!car) continue;
-    if (control === "VSC" && car.incidentStatus === "DAMAGED") {
+    if (car.incidentStatus === "RETIRED" || car.incidentStatus === "SPUN" || previous.incidentStatus === "SPUN" || (control === "VSC" && car.incidentStatus === "DAMAGED")) {
       // A damaged car may be passed safely under VSC. Keeping it as a blocker
       // in the frozen order made a slow or stationary car retain its position
       // forever, even after the rest of the field had physically cleared it.
@@ -2217,20 +2217,13 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
   const strategicCars = incidentUpdate.cars.map((car) => {
     if (car.teamId === snapshot.playerTeamId || car.finished || car.incidentStatus === "RETIRED"
       || car.pitStatus !== "TRACK" || car.currentLap >= circuit.totalLaps) return car;
-    if (car.scheduledPitCompound) {
-      const wetCall = car.scheduledPitCompound === "WET" || car.scheduledPitCompound === "INTERMEDIATE";
-      if (wetCall && car.strategyIntent === "WEATHER" && tick % WEATHER_UPDATE_INTERVAL_TICKS === 0
-        && car.tyreCompound !== "INTERMEDIATE" && car.tyreCompound !== "WET"
-        && weatherSurfaceSignal({ weather, trackWetness: weather.trackWetness }).stableDrySurface) {
-        return releaseReservedTyreSet(car);
-      }
-      return car;
-    }
     if (tick % strategyRefreshTicks !== 0) return car;
-    const localWater = effectiveWaterAtDistance(weather, car.lapDistance, circuit.lengthMeters);
-    const decision = buildAiStrategyDecision({ seed: snapshot.seed, trackWetness: localWater, weather, raceControl: incidentUpdate.raceControl, pitLaneOpen: incidentUpdate.pitLaneOpen, cars: incidentUpdate.cars }, car);
+    if (car.scheduledPitCompound && car.strategyIntent !== "WEATHER") return car;
+    // Before pit entry a moving shower can invalidate an earlier reservation.
+    const availableCar = car.scheduledPitCompound ? releaseReservedTyreSet(car) : car;
+    const decision = buildAiStrategyDecision({ seed: snapshot.seed, trackWetness: weather.trackWetness, weather, raceControl: incidentUpdate.raceControl, pitLaneOpen: incidentUpdate.pitLaneOpen, cars: incidentUpdate.cars }, availableCar);
     const strategicCar = {
-      ...car,
+      ...availableCar,
       strategyIntent: decision.intent,
       strategyConfidence: decision.confidence,
       aiDecision: {
@@ -2695,15 +2688,16 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
                 ? { ...set, status: "USED" as const, condition: tyreLife, lapsUsed: tyreAgeLaps }
                 : set.id === serviceTyreSetId
                   ? { ...set, status: "FITTED" as const }
-                  : set);
+                  : set.status === "RESERVED" ? { ...set, status: set.lapsUsed > 0 ? "USED" as const : "AVAILABLE" as const } : set);
               activeTyreSetId = serviceTyreSetId;
             }
             if (!stopGoOnly) {
               usedTyreCompounds = [...usedTyreCompounds, tyreCompound];
               scheduledPitCompound = null;
               scheduledPitTyreSetId = null;
-              tyreAgeLaps = 0;
-              tyreLife = 100;
+              const fittedSet = tyreSets.find((set) => set.id === serviceTyreSetId);
+              tyreAgeLaps = fittedSet?.lapsUsed ?? 0;
+              tyreLife = fittedSet?.condition ?? 100;
               tyreTemperatures = uniformTyreTemperatures(82);
               tyreTemperature = 82;
             }
@@ -2717,7 +2711,7 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
 
     const stoppedInBox = pitStatus === "PIT_STOP";
     const released = elapsedTime >= car.reactionTime;
-    const incidentSpeedFactor = car.incidentStatus === "SPUN" ? 0.12 : car.incidentStatus === "DAMAGED" ? Math.max(0.82, 1 - car.damageLevel * 0.18) : 1;
+    const incidentSpeedFactor = car.incidentStatus === "DAMAGED" ? Math.max(0.82, 1 - car.damageLevel * 0.18) : 1;
     const momentSpeedFactor = driverMomentSpeedFactor(driverMoment);
     const activeTeamOrder = snapshot.teamOrder ?? { type: "NONE" as const, issuedAt: 0, leadCarId: null, trailingCarId: null };
     const teamOrderLead = activeTeamOrder.leadCarId ? tacticalCars.find((candidate) => candidate.carId === activeTeamOrder.leadCarId) : null;
@@ -2806,7 +2800,7 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
     // Entry-road braking is legal before the limiter line. At and beyond that
     // line a normal car is hard-capped at 80 km/h; only the race's two or three
     // planned, one-tick limiter mistakes may briefly exceed it.
-    const currentSpeed = damageStopActive || damageStopFinishedThisStep || damagePitRetireTriggered
+    const currentSpeed = car.incidentStatus === "SPUN" || damageStopActive || damageStopFinishedThisStep || damagePitRetireTriggered
       ? 0
       : plannedPitSpeeding
         ? limiterMistakeKph
@@ -3063,13 +3057,25 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
     }
     if (incidentStatus === "SPUN") {
       incidentTimer = Math.max(0, incidentTimer - FIXED_STEP_SECONDS);
-      if (incidentTimer === 0) {
+      const recoveryFailed = incidentTimer === 0
+        && incidentUpdate.activeIncident?.carId === car.carId
+        && incidentUpdate.raceControl === "VSC"
+        && signedNoise(snapshot.seed, 76_400 + index, Math.round((car.incidentStartedAt ?? 0) * 10)) > 0.35
+        && tacticalCars.filter((candidate) => candidate.incidentStatus === "RETIRED").length < plannedRetirementCount(snapshot.seed);
+      if (recoveryFailed) {
+        finished = true;
+        incidentStatus = "RETIRED";
+        retiredReason = "BEACHED · UNABLE TO REJOIN";
+        const message = `${DRIVER_BY_ID.get(car.driverId)?.shortName ?? car.driverId} unable to restart in sector ${car.currentSector} · retired`;
+        damageEvents.push({ id: `${tick}-${car.carId}-recovery-failed`, elapsedTime, type: "INCIDENT", message, carId: car.carId });
+        damageRadio.push({ id: `${tick}-${car.carId}-recovery-failed`, elapsedTime, carId: car.carId, source: "DRIVER", priority: "URGENT", message: "Rear wheels are digging in. I can't get it back to the circuit. Switching off." });
+      } else if (incidentTimer === 0) {
         const nearestPassingCar = tacticalCars
           .filter((candidate) => candidate.carId !== car.carId
             && !candidate.finished
             && candidate.incidentStatus === "RUNNING"
             && candidate.pitStatus === "TRACK")
-          .reduce((nearest, candidate) => Math.min(nearest, Math.abs(candidate.totalDistance - totalDistance)), Number.POSITIVE_INFINITY);
+          .reduce((nearest, candidate) => Math.min(nearest, Math.abs(normalizeLapDistance(candidate.totalDistance - totalDistance + circuit.lengthMeters / 2, circuit.lengthMeters) - circuit.lengthMeters / 2)), Number.POSITIVE_INFINITY);
         const plannedRejoinMistake = car.carId === plannedUnsafeRejoinCarId && nearestPassingCar < 45;
         if (nearestPassingCar < 55 && !plannedRejoinMistake) {
           // The driver waits off-line for a safe opening instead of blindly
@@ -3208,6 +3214,7 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
       const message = `${attacker} passed ${defender} for P${car.racePosition}`;
       battleEvents.push({ id: `${tick}-${car.carId}-pass`, elapsedTime, type: "BATTLE", message, carId: car.carId });
       if (car.teamId === snapshot.playerTeamId) {
+        battleRadio.push({ id: `${tick}-${car.carId}-pass-driver`, elapsedTime, carId: car.carId, source: "DRIVER", message: `Clear of ${defender}. That’s P${car.racePosition}. How much room have I got behind?`, priority: "NORMAL" });
         battleRadio.push({ id: `${tick}-${car.carId}-pass-radio`, elapsedTime, carId: car.carId, source: "ENGINEER", message: `Great move. ${defender} cleared.`, priority: "NORMAL" });
       }
       return {
@@ -3242,6 +3249,10 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
     if (car.teamId !== snapshot.playerTeamId) continue;
     const previous = snapshot.cars.find((candidate) => candidate.carId === car.carId);
     if (!previous) continue;
+    if (car.pitStops > previous.pitStops) {
+      pitRadio.push({ id: `${tick}-${car.carId}-new-set`, elapsedTime, carId: car.carId,
+        source: "DRIVER", priority: "NORMAL", message: `Back out on the ${car.tyreCompound.toLowerCase()} compound. I'll build the fronts up on the way out.` });
+    }
     const before = assessVehicleThermals(previous);
     const after = assessVehicleThermals(car);
     const escalated = [...after.alerts]
@@ -3267,25 +3278,28 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
     });
   }
   const weatherStrategyRadio: RadioMessage[] = [];
-  if (weatherStrategyActive && tick % strategyRefreshTicks === 0) {
+  if (tick % strategyRefreshTicks === 0) {
     for (const car of cars) {
       if (car.teamId !== snapshot.playerTeamId || car.finished || car.pitStatus !== "TRACK" || car.scheduledPitCompound) continue;
-      const recentWeatherCall = snapshot.radioMessages.some((message) => message.carId === car.carId
-        && message.source === "ENGINEER"
-        && message.message.startsWith("WEATHER CROSSOVER")
-        && elapsedTime - message.elapsedTime < 35);
-      if (recentWeatherCall) continue;
-      const localWater = effectiveWaterAtDistance(weather, car.lapDistance, circuit.lengthMeters);
+      if (!weatherStrategyActive && DRY_COMPOUNDS.includes(car.tyreCompound)) continue;
       const decision = buildAiStrategyDecision({
-        trackWetness: localWater,
+        seed: snapshot.seed,
+        trackWetness: weather.trackWetness,
         weather,
         raceControl: incidentUpdate.raceControl,
         pitLaneOpen: incidentUpdate.pitLaneOpen,
         cars,
       }, car);
       if (!decision.pitNow || !decision.compound || decision.intent !== "WEATHER") continue;
+      const topic = `weather-crossover-${decision.compound}`;
+      if (snapshot.radioMessages.some((entry) => entry.carId === car.carId && entry.id.endsWith(topic) && elapsedTime - entry.elapsedTime < 150)) continue;
+      const corner = nearestCornerAtDistance(car.lapDistance, circuit.id).name;
+      const message = decision.compound === "WET" ? `I'm lifting through ${corner} and still riding over the water. Can we go full wet?`
+        : decision.compound === "INTERMEDIATE" ? `Feels like inters now. I can feel the surface through the wheel at ${corner}.`
+          : `There's a slick-width strip through ${corner}. I'd take dry tyres this lap.`;
+      weatherStrategyRadio.push({ id: `${tick}-${car.carId}-driver-${topic}`, elapsedTime, carId: car.carId, source: "DRIVER", message, priority: "WARNING" });
       weatherStrategyRadio.push({
-        id: `${tick}-${car.carId}-weather-crossover`,
+        id: `${tick}-${car.carId}-${topic}`,
         elapsedTime,
         carId: car.carId,
         source: "ENGINEER",
@@ -3323,7 +3337,13 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
       redFlagPhase: incidentUpdate.redFlagPhase,
       yellowSector: incidentUpdate.yellowSector,
     },
-  );
+  ).filter((entry) => {
+    if (entry.source !== "DRIVER") return true;
+    const topic = entry.id.slice(entry.id.indexOf("operations-radio"));
+    return !snapshot.radioMessages.some((prior) => prior.carId === entry.carId && prior.source === "DRIVER"
+      && elapsedTime - prior.elapsedTime < (entry.priority === "URGENT" ? 75 : 480)
+      && (prior.id.endsWith(topic) || prior.message === entry.message));
+  });
   const energyRadio = buildEnergyRadioMessages(snapshot.cars, cars, snapshot.playerTeamId, tick, elapsedTime, snapshot.radioMessages);
   let teamOrder = snapshot.teamOrder ?? { type: "NONE" as const, issuedAt: 0, leadCarId: null, trailingCarId: null };
   const teamOrderEvents: RaceEvent[] = [];

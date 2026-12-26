@@ -29,11 +29,14 @@ export function weatherSurfaceSignal(context: { weather?: WeatherState; trackWet
   const sustainedForecastRain = forecastWindow.length >= 2
     && forecastWindow.reduce((total, point) => total + point.rainIntensity * point.rainProbability, 0) / forecastWindow.length >= 0.2;
   const finishSignal = (signal: Omit<WeatherSurfaceSignal, "state" | "stableDrySurface" | "recommendedWetCompound">): WeatherSurfaceSignal => {
-    const stableDrySurface = signal.strategicWetness <= 0.075
-      && signal.wetCoverage < 0.16
-      && signal.dryingLine >= 0.68
-      && !signal.sustainedForecastRain
-      && (context.weather?.rainIntensity ?? 0) < 0.035;
+    // A residual damp sector can outlast the shower by many laps. Judge the
+    // racing surface directly, even when the model's drying-line index lags.
+    const stableDrySurface = signal.strategicWetness <= 0.115
+      && signal.wetCoverage < 0.42
+      && signal.heavyCoverage < 0.08
+      && signal.standingWater < 0.045
+      && signal.rainCoverage < 0.08
+      && (context.weather?.rainIntensity ?? 0) < 0.05;
     const state = surfaceStateFor(signal);
     const recommendedWetCompound = state === "HEAVY_WET" ? "WET" : state === "WET" ? "INTERMEDIATE" : null;
     return {
@@ -63,7 +66,7 @@ export function weatherSurfaceSignal(context: { weather?: WeatherState; trackWet
   const average = water.reduce((total, value) => total + value, 0) / water.length;
   const averageRain = zones.reduce((total, zone) => total + zone.rainIntensity, 0) / zones.length;
   return finishSignal({
-    strategicWetness: Math.max(context.trackWetness * 0.35 + average * 0.65, average, averageRain * 0.35),
+    strategicWetness: Math.max((context.weather?.trackWetness ?? context.trackWetness) * 0.35 + average * 0.65, average, averageRain * 0.35),
     wetCoverage: Math.max(
       water.filter((value) => value >= 0.12).length / water.length,
       zones.filter((zone) => zone.rainIntensity >= 0.18).length / zones.length,
@@ -80,6 +83,24 @@ export function weatherSurfaceSignal(context: { weather?: WeatherState; trackWet
   });
 }
 
-export function wetCompound(weather: WeatherState) {
-  return weatherSurfaceSignal({ weather, trackWetness: weather.trackWetness }).recommendedWetCompound;
+/** The fitted compound supplies hysteresis across the two wet-tyre windows. */
+export function targetWetCompound(surface: WeatherSurfaceSignal, fitted: TyreCompound): TyreCompound | null {
+  if (surface.stableDrySurface) return null;
+  if (fitted === "WET") {
+    // On the tail of a shower, avoid buying an intermediate set for a single
+    // drying lap. The dry exit above stays open as soon as the surface allows.
+    if (surface.rainCoverage === 0 && !surface.sustainedForecastRain && surface.strategicWetness < 0.22) return "WET";
+    if (surface.heavyCoverage >= 0.25 || surface.standingWater >= 0.15 || surface.strategicWetness >= 0.45) return "WET";
+    return "INTERMEDIATE";
+  }
+  if (fitted === "INTERMEDIATE") {
+    const deepWater = surface.heavyCoverage >= 0.65 && (surface.strategicWetness >= 0.52 || surface.heavyRainCoverage >= 0.65);
+    return deepWater ? "WET" : "INTERMEDIATE";
+  }
+  return surface.recommendedWetCompound;
+}
+
+export function wetCompound(weather: WeatherState, fitted?: TyreCompound) {
+  const surface = weatherSurfaceSignal({ weather, trackWetness: weather.trackWetness });
+  return fitted ? targetWetCompound(surface, fitted) : surface.recommendedWetCompound;
 }

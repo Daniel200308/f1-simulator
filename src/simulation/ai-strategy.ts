@@ -2,7 +2,7 @@ import type { RaceCarState, RaceControlStatus, StrategyIntent, TyreCompound, Wea
 import { estimateLivePitLossSeconds } from "@/simulation/live-strategy";
 import { circuitById } from "@/simulation/track";
 import { doctrineFor, projectedStint } from "@/simulation/starting-tyre-strategy";
-import { weatherSurfaceSignal } from "@/simulation/weather-surface";
+import { targetWetCompound, weatherSurfaceSignal } from "@/simulation/weather-surface";
 
 const DRY_COMPOUNDS: readonly TyreCompound[] = ["SOFT", "MEDIUM", "HARD"];
 
@@ -53,8 +53,8 @@ export function strategyPersonality(car: Pick<RaceCarState, "teamId" | "driverId
   return { archetype, tyreTriggerOffset: 2 + driverStagger, undercutBias: 2, overcutBias: 1, compoundBias: { SOFT: 1, MEDIUM: 5, HARD: 3 } };
 }
 
-function availableCompounds(car: RaceCarState): TyreCompound[] {
-  return [...new Set(car.tyreSets.filter((set) => set.status === "AVAILABLE").map((set) => set.compound))];
+function usableForStrategy(set: RaceCarState["tyreSets"][number]): boolean {
+  return set.status === "AVAILABLE" || (set.status === "USED" && set.condition > 35);
 }
 
 function compoundScore(compound: TyreCompound, remainingLaps: number, wetness: number, aggression: number): number {
@@ -71,7 +71,8 @@ export function buildAiStrategyDecision(context: AiStrategyContext, car: RaceCar
   const aggression = teamAggression(car.teamId);
   const personality = strategyPersonality(car);
   const remainingLaps = car.finished ? 0 : Math.max(0, circuit.totalLaps - car.currentLap + 1);
-  const compounds = availableCompounds(car);
+  const usableSets = car.tyreSets.filter(usableForStrategy);
+  const compounds = [...new Set(usableSets.map((set) => set.compound))];
   const teammate = context.cars.find((candidate) => candidate.carId !== car.carId && candidate.teamId === car.teamId);
   const doubleStackRisk = Boolean(teammate?.scheduledPitCompound || teammate?.pitStatus === "PIT_LANE" || teammate?.pitStatus === "PIT_STOP");
   const cheapStop = context.raceControl === "SAFETY_CAR" || context.raceControl === "VSC";
@@ -79,15 +80,20 @@ export function buildAiStrategyDecision(context: AiStrategyContext, car: RaceCar
   const overcutWindow = car.gapToCarAhead > 0.4 && car.gapToCarAhead < 3.2 && car.tyreLife > 45;
   const surface = weatherSurfaceSignal(context);
   const wetTyreFitted = car.tyreCompound === "INTERMEDIATE" || car.tyreCompound === "WET";
-  const wetTarget = surface.recommendedWetCompound;
+  const wetTarget = targetWetCompound(surface, car.tyreCompound);
   const returnToSlicks = wetTyreFitted && surface.stableDrySurface;
   const weatherTransition = returnToSlicks || (wetTarget !== null && wetTarget !== car.tyreCompound);
   const wetSurfaceEmergency = (surface.heavyCoverage >= 0.48 || surface.wetCoverage >= 0.72)
     && surface.strategicWetness >= 0.24;
   const activeHeavyRainEmergency = surface.heavyRainCoverage >= 0.48 && surface.rainCoverage >= 0.55;
   const weatherEmergency = !wetTyreFitted && (wetSurfaceEmergency || activeHeavyRainEmergency);
+  // A scrubbed replacement retains its age. Measure commitment to this stop
+  // separately so a used set cannot immediately trigger the reverse call.
+  const lapsSinceService = car.lastPitStopCompletedAt == null ? car.tyreAgeLaps
+    : Math.min(car.tyreAgeLaps, Math.max(0, car.totalRaceTime - car.lastPitStopCompletedAt) / circuit.referenceLapSeconds);
+  const deepWaterEmergency = wetTarget === "WET" && surface.standingWater >= 0.28 && surface.heavyCoverage >= 0.7;
   const weatherTransitionReady = weatherTransition
-    && (weatherEmergency || car.pitStops === 0 || car.tyreAgeLaps >= 1.5);
+    && (returnToSlicks || weatherEmergency || deepWaterEmergency || car.pitStops === 0 || lapsSinceService >= (wetTyreFitted ? 3 : 1.5));
   const doctrine = doctrineFor(context.seed ?? 0, car.teamId);
   const [windowStart, windowEnd] = projectedStint(car.tyreCompound, doctrine);
   const releaseGap = car.gapToLeader + estimateLivePitLossSeconds(context.raceControl);
@@ -124,10 +130,12 @@ export function buildAiStrategyDecision(context: AiStrategyContext, car: RaceCar
 
   const wetOptions = compounds.filter((compound) => !DRY_COMPOUNDS.includes(compound));
   const dryOptions = compounds.filter((compound) => DRY_COMPOUNDS.includes(compound));
-  const options = wetTarget || (wetTyreFitted && !returnToSlicks) ? wetOptions : dryOptions;
+  const options = wetTarget
+    ? wetOptions.filter((compound) => compound === wetTarget || (!wetTyreFitted && wetTarget === "WET"))
+    : dryOptions;
   const ranked = options
     .map((compound) => {
-      const freshest = Math.max(...car.tyreSets.filter((set) => set.status === "AVAILABLE" && set.compound === compound).map((set) => set.condition));
+      const freshest = Math.max(...usableSets.filter((set) => set.compound === compound).map((set) => set.condition));
       const switchingBonus = wetTarget === compound ? 90 : 0;
       const splitBonus = doctrine === "SPLIT_COVERAGE" && teammate?.scheduledPitCompound === compound ? -8 : 0;
       const attackBonus = doctrine === "ATTACK" && compound === "SOFT" && remainingLaps <= 16 ? 5 : 0;

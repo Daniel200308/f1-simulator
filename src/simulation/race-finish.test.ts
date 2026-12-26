@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { createInitialSnapshot } from "@/simulation/engine";
-import { classifiedFieldHasFinished, shouldShowDriverMarkers } from "@/simulation/race-finish";
+import { classifiedFieldHasFinished, hasLiveMarker, shouldShowDriverMarkers } from "@/simulation/race-finish";
 
 describe("race finish classification", () => {
   it("waits for the last non-retired driver but excludes retirements", () => {
@@ -17,7 +17,10 @@ describe("race finish classification", () => {
       : car))).toBe(true);
   });
 
-  it("clears every driver marker only in the finished state", () => {
+  it("clears finishers and retirements while other drivers are still racing", () => {
+    expect(hasLiveMarker({ finished: true, incidentStatus: "RUNNING" })).toBe(false);
+    expect(hasLiveMarker({ finished: false, incidentStatus: "SPUN" })).toBe(true);
+    expect(hasLiveMarker({ finished: true, incidentStatus: "RETIRED" })).toBe(false);
     expect(shouldShowDriverMarkers("RUNNING")).toBe(true);
     expect(shouldShowDriverMarkers("PAUSED")).toBe(true);
     expect(shouldShowDriverMarkers("FINISHED")).toBe(false);

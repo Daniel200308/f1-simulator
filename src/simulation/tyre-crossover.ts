@@ -205,7 +205,7 @@ export function estimateTyreCrossover(input: TyreCrossoverInput): TyreCrossoverE
   const remainingLaps = Math.max(0, Math.floor(input.remainingLaps));
   const pitLossSeconds = Math.max(0, input.pitLossSeconds ?? 23);
   // The forecast can change the value of a stop, but only measured conditions open a wet window.
-  const wetTarget = wetCompound(input.weather);
+  const wetTarget = wetCompound(input.weather, input.currentCompound);
   const available = input.availableCompounds.filter((compound) =>
     compound === "WET" ? wetTarget === "WET" : compound !== "INTERMEDIATE" || wetTarget !== null,
   );

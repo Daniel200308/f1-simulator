@@ -35,7 +35,7 @@ describe("AI strategy model", () => {
   it("never selects a compound with no available tyre set", () => {
     const cars = aiCars();
     const original = cars[0];
-    const car: RaceCarState = { ...original, tyreSets: original.tyreSets.map((set) => set.compound === "WET" ? { ...set, status: "USED" as const } : set) };
+    const car: RaceCarState = { ...original, tyreSets: original.tyreSets.map((set) => set.compound === "WET" ? { ...set, status: "USED" as const, condition: 0 } : set) };
     const contextCars = cars.map((candidate) => candidate.carId === car.carId ? car : candidate);
     const decision = buildAiStrategyDecision({ trackWetness: 0.72, raceControl: "GREEN", pitLaneOpen: true, cars: contextCars }, car);
     expect(decision.pitNow).toBe(true);
@@ -162,6 +162,32 @@ describe("AI strategy model", () => {
     expect(decision.pitNow).toBe(true);
     expect(decision.compound).toBe("INTERMEDIATE");
     expect(decision.intent).toBe("WEATHER");
+  });
+
+  it("holds either wet compound in the overlap even after the pit cooldown", () => {
+    const cars = aiCars();
+    for (const tyreCompound of ["INTERMEDIATE", "WET"] as const) {
+      const car = { ...cars[0], tyreCompound, currentLap: 24, pitStops: 2, tyreAgeLaps: 6, tyreLife: 82 };
+      for (const trackWetness of [0.49, 0.54, 0.51, 0.50]) {
+        expect(buildAiStrategyDecision({ cars, trackWetness, raceControl: "GREEN", pitLaneOpen: true }, car).pitNow).toBe(false);
+      }
+    }
+  });
+
+  it("calls slicks directly on the drying circuit, including after a recent wet stop", () => {
+    const grid = createInitialSnapshot(4242);
+    const weather = {
+      ...grid.weather, trackWetness: 0.09, rainIntensity: 0,
+      surfaceZones: grid.weather.surfaceZones!.map((zone, i) => ({
+        ...zone, wetness: [0.15, 0.10, 0.01][i % 3], standingWater: 0, rainIntensity: 0, dryingLine: 0.2,
+      })),
+    };
+    for (const tyreCompound of ["WET", "INTERMEDIATE"] as const) {
+      const car = { ...grid.cars[0], currentLap: 35, pitStops: 2, tyreAgeLaps: 0.5, tyreLife: 93, tyreCompound };
+      const decision = buildAiStrategyDecision({ cars: grid.cars, weather, trackWetness: 0.15, raceControl: "GREEN", pitLaneOpen: true }, car);
+      expect(decision.pitNow).toBe(true);
+      expect(["SOFT", "MEDIUM", "HARD"]).toContain(decision.compound);
+    }
   });
 
   it("moves to intermediates from sustained rain before the surface is fully saturated", () => {

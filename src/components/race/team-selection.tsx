@@ -1,5 +1,6 @@
 "use client";
 
+import { CarNumber } from "./car-number";
 import type { CSSProperties, ReactNode } from "react";
 import { Check, ChevronRight, Flag } from "lucide-react";
 
@@ -64,7 +65,7 @@ export function TeamSelection({ utilities, selectedTeamId, circuitName = "SILVER
           </div>
           <div className={styles.seats}>
             {selectedDrivers.map((driver) => <article key={driver.id}>
-              <span>#{driver.number}</span>
+              <CarNumber number={driver.number} />
               <h3>{driver.name}</h3>
               {([["Speed", season2026DriverSpeed(driver.shortName)], ["Risk", driver.risk]] as const).map(([label, value]) =>
                 <div key={label}><small>{label}</small><i><b style={{width: value * 10 + "%"}} /></i><b>{value}</b></div>

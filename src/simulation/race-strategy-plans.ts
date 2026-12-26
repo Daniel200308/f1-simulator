@@ -144,7 +144,7 @@ function stintsFor(context: RaceStrategyPlanContext, candidate: CandidatePlan): 
 }
 
 function scorePlan(context: RaceStrategyPlanContext, stints: readonly RaceStrategyPlanStint[]): { score: number; risk: RaceStrategyPlanRisk } {
-  const wet = wetCompound(context.weather);
+  const wet = wetCompound(context.weather, context.tyreCompound);
   const pitLoss = context.raceControl === "SAFETY_CAR" ? 9.6 : context.raceControl === "VSC" ? 13.4 : 20.6;
   let score = Math.max(0, stints.length - 1) * pitLoss;
   let maximumWearOverflow = 0;
@@ -176,7 +176,7 @@ function scorePlan(context: RaceStrategyPlanContext, stints: readonly RaceStrate
 
 function candidatesFor(context: RaceStrategyPlanContext): readonly CandidatePlan[] {
   const remainingLaps = Math.max(1, context.totalLaps - context.currentLap + 1);
-  const wet = wetCompound(context.weather);
+  const wet = wetCompound(context.weather, context.tyreCompound);
   const currentCapacity = usableLaps(context.tyreCompound, context.tyreLife);
   const naturalStop = clamp(context.currentLap + Math.max(1, currentCapacity - 1), context.currentLap, context.totalLaps - 1);
   const immediateStop = Math.min(context.totalLaps - 1, context.currentLap + (context.raceControl === "GREEN" ? 1 : 0));

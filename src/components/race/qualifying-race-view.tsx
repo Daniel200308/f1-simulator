@@ -1,5 +1,6 @@
 "use client";
 
+import { CarNumber } from "./car-number";
 import { memo, useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import {
@@ -416,7 +417,7 @@ function QualifyingCommandDock({
     <section className={styles.driverTelemetry} key={carId}>
       <header className={styles.driverIdentity}>
         <b>{entry ? `P${entry.position}` : "NC"}</b>
-        <strong>{driver.name} <small>#{driver.number}</small></strong>
+        <strong>{driver.name} <small><CarNumber number={driver.number} /></small></strong>
         <span className={styles.phaseBeacon} data-phase={car.phase}>{status}</span>
       </header>
       <div className={styles.liveDials}>

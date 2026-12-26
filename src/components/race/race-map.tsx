@@ -18,7 +18,7 @@ import {
   pitRouteDistanceFor,
   pitRouteProgressFor,
 } from "@/simulation/pit-lane";
-import { shouldShowDriverMarkers } from "@/simulation/race-finish";
+import { hasLiveMarker, shouldShowDriverMarkers } from "@/simulation/race-finish";
 import { energyFlowStateFor } from "@/simulation/energy/energy-system";
 import { SAFETY_CAR_PIT_RELEASE_SECONDS } from "@/simulation/race-control";
 import {
@@ -779,7 +779,7 @@ export function RaceMap({ startPhase, lightsOn, qualifyingState = null }: { star
           for (const car of snapshot.cars) {
             const marker = markers.get(car.carId);
             if (!marker) continue;
-            const markerVisible = showDriverMarkers && car.incidentStatus !== "RETIRED";
+            const markerVisible = showDriverMarkers && hasLiveMarker(car);
             marker.container.visible = markerVisible;
             if (!markerVisible) continue;
             visibleMarkers.push(marker);
@@ -796,7 +796,7 @@ export function RaceMap({ startPhase, lightsOn, qualifyingState = null }: { star
               // A stationary car in its box must not creep forward.
               ? Math.min(pitRouteLengthMeters, liveDistance + (car.pitStatus === "PIT_STOP" ? 0 : travelled))
               : liveDistance + travelled;
-            if (routeChanged || marker.displayDistance === 0) marker.displayDistance = extrapolatedDistance;
+            if (routeChanged || car.incidentStatus === "SPUN" || marker.displayDistance === 0) marker.displayDistance = extrapolatedDistance;
             else marker.displayDistance = interpolateDisplayDistance(marker.displayDistance, extrapolatedDistance, delta, state.speed);
             marker.displayRoute = route;
             const p = route === "TRACK"
@@ -816,10 +816,10 @@ export function RaceMap({ startPhase, lightsOn, qualifyingState = null }: { star
               const normalX = -((after.y - before.y) / magnitude);
               const normalY = (after.x - before.x) / magnitude;
               if (car.incidentStatus === "SPUN") {
-                const lateral = Math.sin(Math.min(1, incidentAge / 6) * Math.PI) * 18 * incidentDirection;
+                const lateral = Math.min(1, incidentAge / 0.8) * 12 * incidentDirection;
                 displayX += normalX * lateral;
                 displayY += normalY * lateral;
-                marker.glyph.rotation = incidentAge * 5.2 * incidentDirection;
+                marker.glyph.rotation = Math.min(incidentAge, 0.8) * 5.2 * incidentDirection;
                 marker.motion.arc(0, 0, 10, 0.2, Math.PI * 1.75).stroke({ width: 2, color: 0xffd34d, alpha: 0.88 });
               } else if (car.incidentStatus === "DAMAGED" && incidentAge < 8) {
                 const shudder = Math.sin(incidentAge * 19) * 3.5;
@@ -884,10 +884,10 @@ export function RaceMap({ startPhase, lightsOn, qualifyingState = null }: { star
           });
           if (hostRef.current) hostRef.current.dataset.visibleDriverCount = String(visibleMarkers.length);
           for (const car of showDriverMarkers ? snapshot.cars : []) {
-            if (car.incidentStatus === "RETIRED") continue;
+            if (!hasLiveMarker(car)) continue;
             if (!car.battleCarId || (car.battleStatus !== "ATTACKING" && car.battleStatus !== "SIDE_BY_SIDE")) continue;
             const battleCar = snapshot.cars.find((candidate) => candidate.carId === car.battleCarId);
-            if (!battleCar || battleCar.incidentStatus === "RETIRED") continue;
+            if (!battleCar || !hasLiveMarker(battleCar)) continue;
             const attacker = markers.get(car.carId);
             const defender = markers.get(car.battleCarId);
             if (!attacker || !defender) continue;

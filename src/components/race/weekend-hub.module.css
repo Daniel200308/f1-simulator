@@ -412,3 +412,37 @@
 .sessionReportHeading > span i, .sessionReportClose, .reportMessages > article, .reportCar { box-shadow:none; text-shadow:none; }
 .sessionReport > footer button { border-radius:6px; }
 .reportClassificationColumns :global(.f1-tyre-badge) { display:grid; grid-template-columns:1fr; }
+
+/* Garage instruments */
+.setupCar { --ice:#ffd39e; --quiet:#c4b9aa; --line:#433b33; background:#1c1a18; color:#faf3e9; border-color:var(--line); }
+.setupCar > header { background:#26221e; border-radius:8px 8px 0 0; }
+.setupCar > header .numberPlate, .reportCar > header .numberPlate { display:inline-grid; place-items:center; min-width:2.25em; padding:.25em .45em; transform:skewX(-9deg); color:#231b13; background:#f0c38f; font:italic 900 17px var(--font-display); }
+.controlStack .instrumentRow { display:grid; grid-template-columns:clamp(42px,4vw,64px) minmax(0,1fr); align-items:center; gap:0 10px; border-color:#38312b; }
+.instrument { grid-row:span 2; display:grid; place-items:center; background:#2b251e; border-radius:5px; height:44px; }
+.controlStack .instrument svg { width:100%; max-height:42px; color:#efbb82; }
+.controlStack label > span { color:#f4eade; }
+.controlStack small { display:inline-flex; align-items:center; gap:2px; color:#efae80; }
+.controlStack small[data-matched=true], .controlStack small svg { color:#d5c0a3; }
+.track { grid-template-columns:auto minmax(50px,1fr) auto; gap:7px; color:#c8bcb0; }
+.track > div::before { background:repeating-linear-gradient(90deg,#67584a 0 8%,#352f29 8% 10%); }
+.track i { background:#987549; height:6px; }
+.track input:focus-visible { outline:2px solid #ffcf97; border-radius:3px; }
+.feedback { background:#2b2621; }
+.feedback p { color:#e6dbce; }
+.feedback button:hover { background:#ffdeb8; }
+.sessionReport[data-practice=true] { --accent:#f0c38f; background:#1a1918; border-color:#50463b; }
+.sessionReport[data-practice=true] > header, .sessionReport[data-practice=true] > footer { background:#25221f; }
+.sessionReport[data-practice=true] > header { justify-content:flex-start; padding-left:clamp(18px,3vw,50px); text-align:left; }
+.sessionReport[data-practice=true] .sessionReportHeading { text-align:left; }
+.sessionReport[data-practice=true] .sessionReportHeading > span { justify-content:flex-start; }
+.sessionReport[data-practice=true] .reportCar { display:flex; flex-direction:column; gap:12px; background:#211f1d; border:1px solid #4a4036; border-top:3px solid #d4ae80; }
+.sessionReport[data-practice=true] .reportMessages article { border-left-color:#f0c38f; background:#322b24; }
+.sessionReport[data-practice=true] .reportMessages p { color:#fff4e5; font-size:clamp(14px,1.1vw,19px); font-weight:550; }
+.sessionReport[data-practice=true] .reportMessages strong, .sessionReport[data-practice=true] .reportMessages svg { color:#ebc496; }
+.sessionReport[data-practice=true] .conditionGrid { margin:0; border:0; }
+.sessionReport[data-practice=true] .conditionGrid small { color:#c9beb2; }
+.sessionReport[data-practice=true] .conditionGrid i { background:#40382f; }
+.sessionReport[data-practice=true] .conditionGrid b { background:#d5bda0; }
+
+.sessionReport[data-practice=true] .sessionReportHeading { justify-items:start; }
+.sessionReport[data-practice=true] .reportBody { overflow:auto; }

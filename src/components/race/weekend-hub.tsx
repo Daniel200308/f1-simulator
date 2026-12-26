@@ -1,10 +1,12 @@
 "use client";
 
+import { CarNumber } from "./car-number";
 import { useEffect, useRef } from "react";
 import type { CSSProperties, ReactNode } from "react";
+import { SetupInstrument } from "./setup-instrument";
 import { CircuitTrace } from "./race-preparation";
 import { TyreBadge } from "./tyre-badge";
-import { Activity, Check, ChevronRight, Fan, Gauge, Headphones, Settings2, Timer, Waves, X } from "lucide-react";
+import { Check, ChevronRight, Headphones, Timer, X } from "lucide-react";
 
 import { formatLapTime } from "@/components/race/format";
 
@@ -61,18 +63,16 @@ function SessionRail({ state }: { state: WeekendState }) {
   );
 }
 
-function SetupControl({ carId, setup, state, onChange, slot }: { carId: string; setup: CarSetup; state: WeekendState; onChange: (setup: CarSetup) => void; slot: number }) {
+function SetupControl({ carId, setup, state, onChange }: { carId: string; setup: CarSetup; state: WeekendState; onChange: (setup: CarSetup) => void }) {
   const driver = DRIVER_BY_ID.get(carId);
   if (!driver) return null;
-  const team = TEAM_BY_ID.get(driver.teamId);
-  const tone = team ? `#${(slot === 0 ? team.primaryColor : team.accentColor).toString(16).padStart(6, "0")}` : "#7b858f";
-  const controls: readonly { key: keyof CarSetup; label: string; minimum: number; maximum: number; low: string; high: string; icon: typeof Gauge }[] = [
-    { key: "frontWing", label: "FRONT WING", minimum: CAR_SETUP_MINIMUM, maximum: CAR_SETUP_MAXIMUM, low: "SPEED", high: "GRIP", icon: Gauge },
-    { key: "rearWing", label: "REAR WING", minimum: CAR_SETUP_MINIMUM, maximum: CAR_SETUP_MAXIMUM, low: "LOW DRAG", high: "STABILITY", icon: Gauge },
-    { key: "suspension", label: "SUSPENSION", minimum: CAR_SETUP_MINIMUM, maximum: CAR_SETUP_MAXIMUM, low: "SOFT", high: "FIRM", icon: Waves },
-    { key: "rideHeight", label: "RIDE HEIGHT", minimum: CAR_SETUP_MINIMUM, maximum: CAR_SETUP_MAXIMUM, low: "LOW", high: "SAFE", icon: Activity },
-    { key: "differential", label: "DIFFERENTIAL", minimum: CAR_SETUP_MINIMUM, maximum: CAR_SETUP_MAXIMUM, low: "OPEN", high: "LOCKED", icon: Settings2 },
-    { key: "cooling", label: "COOLING", minimum: CAR_SETUP_MINIMUM, maximum: CAR_SETUP_MAXIMUM, low: "TIGHT", high: "OPEN", icon: Fan },
+  const controls: readonly { key: keyof CarSetup; label: string; minimum: number; maximum: number; low: string; high: string }[] = [
+    { key: "frontWing", label: "FRONT WING", minimum: CAR_SETUP_MINIMUM, maximum: CAR_SETUP_MAXIMUM, low: "SPEED", high: "GRIP" },
+    { key: "rearWing", label: "REAR WING", minimum: CAR_SETUP_MINIMUM, maximum: CAR_SETUP_MAXIMUM, low: "LOW DRAG", high: "STABILITY" },
+    { key: "suspension", label: "SUSPENSION", minimum: CAR_SETUP_MINIMUM, maximum: CAR_SETUP_MAXIMUM, low: "SOFT", high: "FIRM" },
+    { key: "rideHeight", label: "RIDE HEIGHT", minimum: CAR_SETUP_MINIMUM, maximum: CAR_SETUP_MAXIMUM, low: "LOW", high: "SAFE" },
+    { key: "differential", label: "DIFFERENTIAL", minimum: CAR_SETUP_MINIMUM, maximum: CAR_SETUP_MAXIMUM, low: "OPEN", high: "LOCKED" },
+    { key: "cooling", label: "COOLING", minimum: CAR_SETUP_MINIMUM, maximum: CAR_SETUP_MAXIMUM, low: "TIGHT", high: "OPEN" },
   ];
   const report = state.sessionReports.at(-1)?.cars.find((item) => item.carId === carId);
   const ranges = controls.map((control) => ({ ...control, range: setupRecommendationFor(state, carId, control.key) }));
@@ -81,18 +81,19 @@ function SetupControl({ carId, setup, state, onChange, slot }: { carId: string; 
     if (range) suggested[key] = Math.round((range.minimum + range.maximum) / 2);
   }
   return (
-    <section className={styles.setupCar} style={{ "--driver-tone": tone } as CSSProperties}>
+    <section className={styles.setupCar}>
       <header>
-        <span>#{driver.number}</span><strong>{driver.name}</strong>
+        <CarNumber number={driver.number} className={styles.numberPlate} /><strong>{driver.name}</strong>
         {report && <b>P{report.position}</b>}
       </header>
       <div className={styles.controlStack}>
-        {ranges.map(({ key, label, icon: Icon, low, high, minimum, maximum, range }) => {
+        {ranges.map(({ key, label, low, high, minimum, maximum, range }) => {
           const value = setup[key];
           const matched = range && value >= range.minimum && value <= range.maximum;
-          return <label key={key}>
-            <span><Icon size={15} />{label}
-              {range && <small data-matched={matched}>{matched ? "In range" : "Target"} {range.minimum} to {range.maximum}</small>}
+          return <label key={key} className={styles.instrumentRow}>
+            <div className={styles.instrument}><SetupInstrument part={key} value={value} /></div>
+            <span>{label}
+              {range && <small data-matched={matched} title={matched ? "Inside target window" : "Move toward target window"}>{matched ? <Check size={13} /> : value < range.minimum ? "→" : "←"} {range.minimum}…{range.maximum}</small>}
               <strong>{value > 0 ? "+" : ""}{value}</strong>
             </span>
             <div className={styles.track}>
@@ -115,18 +116,6 @@ function SetupControl({ carId, setup, state, onChange, slot }: { carId: string; 
       </div>}
     </section>
   );
-}
-
-function concise(message: string, maximumCharacters = 180): string {
-  const sentences = message.split(/(?<=[.!?])\s+(?=[A-Z“])/u);
-  const first = sentences[0]?.trim() ?? message.trim();
-  const second = sentences[1]?.trim();
-  const combined = second ? `${first} ${second}` : first;
-  if (combined.length <= maximumCharacters) return combined;
-  if (first.length <= maximumCharacters) return first;
-  const clipped = first.slice(0, maximumCharacters - 1);
-  const boundary = clipped.lastIndexOf(" ");
-  return `${clipped.slice(0, Math.max(48, boundary)).replace(/[,:;\s]+$/u, "")}.`;
 }
 
 function Classification({ state }: { state: WeekendState }) {
@@ -226,7 +215,7 @@ export function SessionReport({ report, onClose, classification = null, actionLa
 
   return (
     <div className={styles.reportBackdrop} role="presentation">
-      <section aria-labelledby="session-report-title" aria-modal="true" className={styles.sessionReport} ref={dialogRef} role="dialog">
+      <section aria-labelledby="session-report-title" aria-modal="true" className={styles.sessionReport} data-practice={!classification} ref={dialogRef} role="dialog">
         <header>
           <div className={styles.sessionReportHeading}>
             <span><i><Check aria-hidden="true" size={13} /></i>SESSION COMPLETE<em>TEAM DEBRIEF</em></span>
@@ -251,12 +240,12 @@ export function SessionReport({ report, onClose, classification = null, actionLa
             ] as const;
             return (
               <article className={styles.reportCar} key={carReport.carId} style={{ "--team": `#${team.primaryColor.toString(16).padStart(6, "0")}` } as CSSProperties}>
-                <header><span>#{driver.number}</span><div><h3>{driver.name}</h3><p>{driver.shortName} · {team.shortName}</p></div><b data-outcome={carReport.outcome}>{carReport.position ? `P${carReport.position}` : carReport.outcome}</b></header>
-                {!classification && <div className={styles.conditionGrid}>{metrics.map(([label, value]) => <span key={label}><small>{label}</small><strong>{value}%</strong><i><b style={{ width: `${value}%` }} /></i></span>)}</div>}
+                <header><CarNumber number={driver.number} className={styles.numberPlate} /><div><h3>{driver.name}</h3><p>{driver.shortName} · {team.shortName}{!classification && carReport.bestLapSeconds ? ` · Best ${formatLapTime(carReport.bestLapSeconds)}` : ""}</p></div><b data-outcome={carReport.outcome}>{carReport.position ? `P${carReport.position}` : carReport.outcome}</b></header>
                 <div className={styles.reportMessages}>
                   {/* Practice and qualifying both report the driver's own words only. */}
-                  <article><Headphones aria-hidden="true" size={18} /><div><strong>DRIVER REPORT</strong><p>“{classification ? carReport.driverMessage : concise(carReport.driverMessage, 260)}”</p></div></article>
+                  <article><Headphones aria-hidden="true" size={18} /><div><strong>DRIVER REPORT</strong><p>“{carReport.driverMessage}”</p></div></article>
                 </div>
+                {!classification && <div className={styles.conditionGrid}>{metrics.map(([label, value]) => <span key={label}><small>{label}</small><strong>{value}%</strong><i><b style={{ width: `${value}%` }} /></i></span>)}</div>}
               </article>
             );
           })}
@@ -282,7 +271,7 @@ export function WeekendHub({ utilities, state, onRunSession, onSetupChange, acti
           <SessionRail state={state} />
         </header>
         <div className={styles.workspace}>
-          {playerCarIds.map((carId, index) => <SetupControl carId={carId} key={carId} onChange={(setup) => onSetupChange(carId, setup)} setup={state.setups[carId]} slot={index} state={state} />)}
+          {playerCarIds.map((carId) => <SetupControl carId={carId} key={carId} onChange={(setup) => onSetupChange(carId, setup)} setup={state.setups[carId]} state={state} />)}
           <section className={styles.timingPanel}>
             <header><Timer size={18} />{sessionResult ? sessionResult.session + " CLASSIFICATION" : "Practice programme"}</header>
             <Classification state={state} />

@@ -1,0 +1,11 @@
+.panel { --radio-tone: #ddd1bb; }
+.channels { pointer-events:auto; min-height: 0; overflow: auto; display: grid; grid-template-rows: repeat(2,minmax(min-content,1fr)); }
+.channels article { padding: 7px 0; }
+.channels article + article { border-top: 1px solid #414147; }
+.channels article > div { display: flex; gap: 6px; align-items: baseline; }
+.channels b { color: #fff0dc; font: 800 12px var(--font-display); }
+.channels span, .channels time { font-size: 10px; color: #c8c2bb; }
+.channels time { margin-left: auto; font-variant-numeric: tabular-nums; }
+.channels p { margin: 4px 0 0; font-size: clamp(11px,.83vw,14px); line-height: 1.32; overflow-wrap: anywhere; }
+.channels [data-priority="URGENT"] b { color: #ffae88; }
+.channels [data-quiet="true"] { color: #a6a3a0; font-style: italic; }
