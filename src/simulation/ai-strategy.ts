@@ -117,16 +117,24 @@ export function buildAiStrategyDecision(context: AiStrategyContext, car: RaceCar
   const shower = context.weather?.forecast?.find((point) => point.minutesAhead > 0
     && point.minutesAhead <= 5 && point.rainIntensity >= 0.18);
   const lapsToRain = shower ? Math.ceil(shower.minutesAhead * 60 / circuit.referenceLapSeconds) : 0;
-  const bridgeToRain = !wetTyreFitted && lapsToRain > 0 && lapsToRain < remainingLaps
+  // In marginal rain the second car can hedge by stretching the dry stint.
+  const rainGamble = shower && (shower.rainIntensity >= 0.35 || personality.archetype === "OPPORTUNIST"
+    || !hasTrackPosition || teammate?.scheduledPitCompound);
+  const bridgeToRain = Boolean(rainGamble) && !wetTyreFitted && lapsToRain > 0 && lapsToRain < remainingLaps
     && car.tyreLife > 18 + lapsToRain * 5;
+  const response = car.dynamics?.response;
+  const cover = response === "Cover" && !blockedExit && car.tyreLife <= 64 && stintAge >= Math.max(8, earliest - 3);
+  const extend = response === "Overcut" || response === "Feint";
+  const urgentService = car.dynamics?.issue === "Puncture" || car.dynamics?.issue === "Front wing"
+    || (car.dynamics?.issue === "Flat spot" && car.tyreLife < 60);
   const routineStop = !weatherTransition && !protectFinish && !bridgeToRain
-    && (tyreCritical || (reachedWindow && !stackConflict));
+    && (tyreCritical || (!stackConflict && (cover || (reachedWindow && !extend))));
   const shouldPit = !car.finished && car.incidentStatus !== "RETIRED"
     && context.pitLaneOpen
     && car.pitStatus === "TRACK"
     && compounds.length > 0
     && car.currentLap < circuit.totalLaps
-    && (weatherTransitionReady || routineStop);
+    && (weatherTransitionReady || routineStop || urgentService);
 
   const wetOptions = compounds.filter((compound) => !DRY_COMPOUNDS.includes(compound));
   const dryOptions = compounds.filter((compound) => DRY_COMPOUNDS.includes(compound));
@@ -137,7 +145,8 @@ export function buildAiStrategyDecision(context: AiStrategyContext, car: RaceCar
     .map((compound) => {
       const freshest = Math.max(...usableSets.filter((set) => set.compound === compound).map((set) => set.condition));
       const switchingBonus = wetTarget === compound ? 90 : 0;
-      const splitBonus = doctrine === "SPLIT_COVERAGE" && teammate?.scheduledPitCompound === compound ? -8 : 0;
+      const teammateChoice = teammate?.scheduledPitCompound ?? (teammate && teammate.pitStops > car.pitStops ? teammate.tyreCompound : null);
+      const splitBonus = doctrine === "SPLIT_COVERAGE" && teammateChoice === compound ? -8 : 0;
       const attackBonus = doctrine === "ATTACK" && compound === "SOFT" && remainingLaps <= 16 ? 5 : 0;
       const extensionBonus = doctrine === "LONG_STINT" && compound === "HARD" && remainingLaps > 20 ? 5 : 0;
       const reach = projectedStint(compound, doctrine)[1] * freshest / 100;
@@ -153,6 +162,8 @@ export function buildAiStrategyDecision(context: AiStrategyContext, car: RaceCar
   const best = ranked[0] ?? null;
   const intent: StrategyIntent = weatherTransition
     ? "WEATHER"
+    : extend && !shouldPit ? "OVERCUT"
+    : cover && shouldPit ? "UNDERCUT"
     : cheapStop && shouldPit
       ? "CHEAP_STOP"
       : tyreCritical
@@ -165,12 +176,15 @@ export function buildAiStrategyDecision(context: AiStrategyContext, car: RaceCar
   const margin = best && ranked[1] ? best.score - ranked[1].score : best ? 12 : 0;
   const modelConfidence = weatherTransition ? Math.max(surface.rainCoverage, surface.wetCoverage) : 0;
   const confidence = Math.max(0.35, Math.min(0.96, 0.52 + margin * 0.018 + (weatherTransition ? 0.16 : 0) + modelConfidence * 0.08 - (doubleStackRisk ? 0.12 : 0)));
-  const pitNow = shouldPit && Boolean(best) && (best?.compound !== car.tyreCompound || tyreCritical);
+  const pitNow = shouldPit && Boolean(best) && (best?.compound !== car.tyreCompound || tyreCritical || urgentService);
   const reason = weatherTransition
     ? `${surface.state} surface calls for ${wetTarget ?? best?.compound ?? "weather tyre"}`
+    : urgentService ? `Repair ${car.dynamics?.issue}`
+    : cover && shouldPit ? "Cover the rival stop before the new tyres come up to speed"
+    : extend && !shouldPit ? "Extend in clear air while the rival works through traffic"
     : bridgeToRain ? `Extend to the rain window in about ${lapsToRain} laps`
     : tyreCritical ? `Tyre life ${Math.round(car.tyreLife)}% is below the safe limit`
-      : cheapStop && shouldPit ? `${context.raceControl.replace("_", " ")} reduces pit-loss exposure`
+    : cheapStop && shouldPit ? `${context.raceControl.replace("_", " ")} reduces pit-loss exposure`
         : undercut && shouldPit ? `Undercut window at ${car.gapToCarAhead.toFixed(2)}s`
           : intent === "OVERCUT" ? `Tyre life supports an overcut extension`
             : intent === "EXTEND" ? `Tyre condition supports a longer stint`

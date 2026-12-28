@@ -1,8 +1,11 @@
+import type { ResponseAction } from "./pitwall-decisions";
+import type { SeasonHistory } from "@/domain/race-dynamics";
 import type { CoolingMode, EnergyMode, PaceMode, RaceReliabilityInput, RaceSnapshot, SimulationSpeed, TeamOrderType, TyreCompound, TyreMode, WeekendTyreInventory, WeekendTyreUsage } from "@/domain/race";
 
 export type WorkerCommand =
-  | { type: "INIT"; seed: number; circuitId?: string; playerTeamId?: string; gridOrder?: readonly string[]; weekendTyreUsage?: WeekendTyreUsage; weekendTyreInventory?: WeekendTyreInventory; setupPerformanceByCar?: Readonly<Record<string, number>>; reliabilityByCar?: Readonly<Record<string, RaceReliabilityInput>> }
+  | { type: "INIT"; seed: number; history?: SeasonHistory; circuitId?: string; playerTeamId?: string; gridOrder?: readonly string[]; weekendTyreUsage?: WeekendTyreUsage; weekendTyreInventory?: WeekendTyreInventory; setupPerformanceByCar?: Readonly<Record<string, number>>; reliabilityByCar?: Readonly<Record<string, RaceReliabilityInput>> }
   | { type: "LOAD_SNAPSHOT"; snapshot: RaceSnapshot; speed?: SimulationSpeed; paused?: boolean }
+  | { type: "RESPOND"; carId: string; opened: number; action: ResponseAction }
   | { type: "PLAY" }
   | { type: "PAUSE" }
   | { type: "SET_AUTO_PAUSE"; enabled: boolean }
@@ -17,7 +20,7 @@ export type WorkerCommand =
   | { type: "SERVE_PENALTY"; carId: string }
   | { type: "CANCEL_PIT"; carId: string }
   | { type: "SET_START_TYRE"; carId: string; compound: TyreCompound; tyreSetId?: string }
-  | { type: "RESET"; seed: number; circuitId?: string; playerTeamId?: string; gridOrder?: readonly string[]; weekendTyreUsage?: WeekendTyreUsage; weekendTyreInventory?: WeekendTyreInventory; setupPerformanceByCar?: Readonly<Record<string, number>>; reliabilityByCar?: Readonly<Record<string, RaceReliabilityInput>> };
+  | { type: "RESET"; seed: number; history?: SeasonHistory; circuitId?: string; playerTeamId?: string; gridOrder?: readonly string[]; weekendTyreUsage?: WeekendTyreUsage; weekendTyreInventory?: WeekendTyreInventory; setupPerformanceByCar?: Readonly<Record<string, number>>; reliabilityByCar?: Readonly<Record<string, RaceReliabilityInput>> };
 
 export type EnergyDebugAction = "SOC_FULL" | "SOC_LOW" | "HEAT" | "CLIPPING" | "BOOST" | "OVERTAKE" | "TOGGLE_AI";
 

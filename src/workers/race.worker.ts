@@ -1,7 +1,8 @@
 /// <reference lib="webworker" />
 
 import { DEFAULT_SIMULATION_SPEED, type RaceSnapshot, type SimulationSpeed } from "@/domain/race";
-import { cancelCarPit, createInitialSnapshot, debugEnergyState, FIXED_STEP_SECONDS, requestPenaltyService, setCarCoolingMode, setCarEnergyMode, setCarPace, setCarPit, setCarStartingTyre, setCarTyreMode, setTeamOrder, stepSnapshot } from "@/simulation/engine";
+import { effectiveSpeed } from "@/simulation/pitwall-decisions";
+import { respondToDecision, cancelCarPit, createInitialSnapshot, debugEnergyState, FIXED_STEP_SECONDS, requestPenaltyService, setCarCoolingMode, setCarEnergyMode, setCarPace, setCarPit, setCarStartingTyre, setCarTyreMode, setTeamOrder, stepSnapshot } from "@/simulation/engine";
 import type { WorkerCommand, WorkerEvent } from "@/simulation/protocol";
 import { criticalRaceControlTransition } from "@/simulation/race-control-transitions";
 
@@ -20,7 +21,7 @@ let previousPublishTime = 0;
 let lastPublishedTick = -1;
 
 function publish(): void {
-  const event: WorkerEvent = { type: "SNAPSHOT", snapshot, speed, paused, autoPauseEnabled, autoPauseReason };
+  const event: WorkerEvent = { type: "SNAPSHOT", snapshot, speed: effectiveSpeed(snapshot, speed), paused, autoPauseEnabled, autoPauseReason };
   context.postMessage(event);
   lastPublishedTick = snapshot.tick;
 }
@@ -30,7 +31,7 @@ function pulse(now: number): void {
   previousWallTime = now;
 
   if (!paused && snapshot.status !== "FINISHED") {
-    accumulator += wallDelta * speed;
+    accumulator += wallDelta * effectiveSpeed(snapshot, speed);
     let steps = 0;
     while (accumulator >= STEP_MS && steps < MAX_STEPS_PER_PULSE) {
       const previous = snapshot;
@@ -38,6 +39,11 @@ function pulse(now: number): void {
       accumulator -= STEP_MS;
       steps += 1;
       const transitionReason = autoPauseEnabled ? criticalRaceControlTransition(previous, snapshot) : null;
+      if (!previous.decision && snapshot.decision) {
+        accumulator = 0;
+        publish();
+        break;
+      }
       if (transitionReason) {
         autoPauseReason = transitionReason;
         paused = true;
@@ -63,7 +69,7 @@ context.onmessage = (message: MessageEvent<WorkerCommand>) => {
       case "INIT":
       case "RESET":
         speed = DEFAULT_SIMULATION_SPEED;
-        snapshot = createInitialSnapshot(message.data.seed, "PAUSED", message.data.gridOrder, message.data.weekendTyreUsage, message.data.setupPerformanceByCar, message.data.playerTeamId, message.data.weekendTyreInventory, message.data.circuitId, message.data.reliabilityByCar);
+        snapshot = createInitialSnapshot(message.data.seed, "PAUSED", message.data.gridOrder, message.data.weekendTyreUsage, message.data.setupPerformanceByCar, message.data.playerTeamId, message.data.weekendTyreInventory, message.data.circuitId, message.data.reliabilityByCar, message.data.history);
         paused = true;
         autoPauseReason = null;
         accumulator = 0;
@@ -78,6 +84,10 @@ context.onmessage = (message: MessageEvent<WorkerCommand>) => {
         accumulator = 0;
         previousWallTime = performance.now();
         if (paused && snapshot.status === "RUNNING") snapshot = { ...snapshot, status: "PAUSED" };
+        publish();
+        break;
+      case "RESPOND":
+        snapshot = respondToDecision(snapshot, message.data.carId, message.data.opened, message.data.action);
         publish();
         break;
       case "PLAY":

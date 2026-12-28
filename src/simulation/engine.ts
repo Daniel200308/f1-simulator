@@ -1,3 +1,7 @@
+import { advanceDynamics } from "./race-dynamics";
+import { character, driveModifier, initialDynamics, orderRefused } from "./driver-character";
+import { canManage, clearDecision, pitOptions, updateDecision, type ResponseAction } from "./pitwall-decisions";
+import type { SeasonHistory } from "@/domain/race-dynamics";
 import type { EnergyDeploymentMode, EnergyManagementContext, EnergySystemState } from "@/domain/energy";
 import type { ActiveAeroMode, ActiveIncident, BattleStatus, CoolingMode, DamageScenario, DriverMoment, EnergyMode, EnergyState, PaceMode, PitStopIssue, RaceCarState, RaceControlStatus, RaceEvent, RaceReliabilityInput, RaceSnapshot, RaceStatus, RacingLineMode, RadioMessage, TeamOrderType, TyreCompound, TyreMode, TyreSetState, TyreTemperatureState, WeatherState, WeekendTyreInventory, WeekendTyreUsage } from "@/domain/race";
 import { DEFAULT_PLAYER_TEAM_ID, DRIVER_BY_ID, DRIVERS, TEAM_BY_ID } from "@/fixtures/grid";
@@ -177,6 +181,8 @@ function reserveTyreSet(car: RaceCarState, compound: TyreCompound, tyreSetId?: s
   return {
     ...car,
     tyreSets: released.map((set) => set.id === candidate.id ? { ...set, status: "RESERVED" as const } : set),
+    dynamics: { ...car.dynamics ?? initialDynamics(), pitCallAt: car.scheduledPitCompound === compound
+      ? car.dynamics?.pitCallAt ?? car.totalRaceTime : car.totalRaceTime },
     scheduledPitCompound: compound,
     scheduledPitTyreSetId: candidate.id,
   };
@@ -381,6 +387,7 @@ export function createInitialSnapshot(
   weekendTyreInventory?: WeekendTyreInventory,
   circuitId = SILVERSTONE_CIRCUIT.id,
   reliabilityByCar?: Readonly<Record<string, RaceReliabilityInput>>,
+  history?: SeasonHistory,
 ): RaceSnapshot {
   if (!TEAM_BY_ID.has(playerTeamId)) throw new RangeError(`Unknown player team: ${playerTeamId}.`);
   const knownCars = new Set(DRIVERS.map((driver) => driver.id));
@@ -391,7 +398,10 @@ export function createInitialSnapshot(
   const circuit = circuitById(circuitId);
   const weather = createSpatialWeather(seed, 0, { trackLengthMeters: circuit.lengthMeters });
   const startingTyrePlan = buildRaceStartingTyrePlan({ seed, gridOrder, tyreUsage: weekendTyreUsage, weather });
-  const cars = gridOrder.map((driverId, index) => createCar(driverId, index, seed, playerTeamId, startingTyrePlan[driverId].compound, weekendTyreUsage, setupPerformanceByCar, weekendTyreInventory, circuit.id, reliabilityByCar));
+  const cars = gridOrder.map((driverId, index) => ({
+    ...createCar(driverId, index, seed, playerTeamId, startingTyrePlan[driverId].compound, weekendTyreUsage, setupPerformanceByCar, weekendTyreInventory, circuit.id, reliabilityByCar),
+    dynamics: initialDynamics(history?.[driverId]),
+  }));
   return {
     seed,
     circuitId: circuit.id,
@@ -467,6 +477,7 @@ function targetSpeedKph(car: RaceCarState, index: number, seed: number, tick: nu
   const performance = team.performance * driver.pace * PACE_SPEED[car.paceMode] * TYRE_SPEED[car.tyreMode]
     * COMPOUND_SPEED[car.tyreCompound] * surfaceGrip(car.tyreCompound, trackWetness) * temperatureGrip * wearGrip * fuelWeight
     * slipstream * attackBoost * energyBoost * energyModeSpeed * lowEnergyPenalty * dirtyAirFactor * COOLING_SPEED[car.coolingMode ?? "NORMAL"]
+    * driveModifier(car, trackWetness, segment.kind === "STRAIGHT")
     * thermalPerformanceFactor(car) * (1 - (car.reliabilityDeratePercent ?? 0) / 100) * (car.setupPerformanceFactor ?? 1) * (car.eventPerformanceFactor ?? 1) * (1 + formWave + stableNoise);
   const telemetryTarget = circuit.id === SILVERSTONE_CIRCUIT.id
     ? telemetrySpeedAtDistance(car.lapDistance)
@@ -519,7 +530,7 @@ function dynamicDriverMomentFor(input: {
   const exposure = segment.kind === "FAST" ? 1.28 : segment.kind === "MEDIUM" ? 1.08 : 0.84;
   const attackExposure = car.paceMode === "ATTACK" || car.paceMode === "PUSH" ? 1.22 : 1;
   const tyreRisk = dryTyre ? 1 : 0.48;
-  const chance = clamp((0.011 + wetSeverity * 0.032) * exposure * attackExposure * tyreRisk, 0.006, 0.064);
+  const chance = clamp((1.25 - character(car).rain * 0.5) * (0.011 + wetSeverity * 0.032) * exposure * attackExposure * tyreRisk, 0.006, 0.064);
   const eventRoll = (signedNoise(seed, 81_000 + index, Math.floor(tick / 10)) + 1) / 2;
   if (eventRoll >= chance) return null;
   const typeRoll = (signedNoise(seed, 82_000 + index, Math.floor(tick / 10)) + 1) / 2;
@@ -1142,7 +1153,7 @@ function advancePowerUnitTemperatures(
   const wetCooling = clamp(context.localWater, 0, 1) * (5 + speedLoad * 10)
     + clamp(context.rainIntensity, 0, 1) * 3.5;
   const damageHeat = clamp(car.damageLevel, 0, 1);
-  const coolingMode = car.coolingMode ?? "NORMAL";
+  const coolingMode = car.dynamics?.management === "Cool" ? "MAX_COOLING" : car.coolingMode ?? "NORMAL";
   const coolingLoadFactor = coolingMode === "MAX_COOLING" ? 0.62 : coolingMode === "LIFT_AND_COAST" ? 0.8 : 1;
   const coolingOffset = coolingMode === "MAX_COOLING" ? 10 : coolingMode === "LIFT_AND_COAST" ? 5 : 0;
 
@@ -1704,7 +1715,8 @@ function updateIncidents(snapshot: RaceSnapshot, weather: WeatherState, tick: nu
       const localWater = effectiveWaterAtDistance(weather, car.lapDistance, circuit.lengthMeters);
       const rotatingExposure = 1 + (((index + Math.floor(elapsedTime / 180)) % Math.max(1, cars.length)) / Math.max(1, cars.length - 1)) * 0.36;
       const driverRisk = raceIncidentRiskMultiplier(DRIVER_BY_ID.get(car.driverId)?.risk ?? 6);
-      const risk = INCIDENT_BASE_PROBABILITY_PER_CAR_SECOND * rotatingExposure * driverRisk * (1 + localWater * 4.2 + tyreRisk + speedRisk);
+      const stress = car.dynamics?.mood === "FURIOUS" || car.dynamics?.mood === "UNDER PRESSURE";
+      const risk = INCIDENT_BASE_PROBABILITY_PER_CAR_SECOND * (car.dynamics?.move ? 2 : 1) * (stress ? 1.5 - character(car).composure * 0.4 : 1) * rotatingExposure * driverRisk * (1 + localWater * 4.2 + tyreRisk + speedRisk);
       const roll = (signedNoise(snapshot.seed, 40_000 + index, tick) + 1) / 2;
       if (roll >= risk) return car;
 
@@ -2195,6 +2207,12 @@ function energyContextFor(car: RaceCarState, raceControl: RaceControlStatus, loc
 
 export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
   if (snapshot.status === "FINISHED") return snapshot;
+  const next = advanceRace(snapshot);
+  return updateDecision(next.tick % 10 === 0 ? advanceDynamics(next) : next, snapshot.raceControl);
+}
+
+function advanceRace(snapshot: RaceSnapshot): RaceSnapshot {
+  if (snapshot.status === "FINISHED") return snapshot;
 
   const circuit = circuitById(snapshot.circuitId);
   const { entryStart: pitEntryStart, limiterStart: pitLaneStart, exitEnd: pitExitEnd } = circuit.pitLane;
@@ -2217,7 +2235,8 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
   const strategicCars = incidentUpdate.cars.map((car) => {
     if (car.teamId === snapshot.playerTeamId || car.finished || car.incidentStatus === "RETIRED"
       || car.pitStatus !== "TRACK" || car.currentLap >= circuit.totalLaps) return car;
-    if (tick % strategyRefreshTicks !== 0) return car;
+    const urgent = car.dynamics?.response === "Cover" || car.dynamics?.issue === "Puncture" || car.dynamics?.issue === "Front wing";
+    if (tick % (urgent ? 10 : strategyRefreshTicks) !== 0) return car;
     if (car.scheduledPitCompound && car.strategyIntent !== "WEATHER") return car;
     // Before pit entry a moving shower can invalidate an earlier reservation.
     const availableCar = car.scheduledPitCompound ? releaseReservedTyreSet(car) : car;
@@ -2237,7 +2256,9 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
         decidedAt: elapsedTime,
       },
     };
-    return decision.pitNow && decision.compound ? reserveTyreSet(strategicCar, decision.compound) : strategicCar;
+    if (!decision.pitNow || !decision.compound) return strategicCar;
+    // Reassessing a weather call doesn't restart the pit crew's preparation clock.
+    return reserveTyreSet({ ...strategicCar, scheduledPitCompound: car.scheduledPitCompound }, decision.compound);
   });
 
   // Racecraft orders are stable enough to refresh at 2 Hz; keeping them off
@@ -2264,14 +2285,16 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
         utility: 100,
         reason: `${normalizeEnergyMode(car.energyMode)} strategy · automatic segment deployment and recovery`,
       };
-    const energyMode: EnergyMode = energyDecision.mode;
+    const pushToFlag = fullAiControl && car.currentLap > circuit.totalLaps - 5 && car.batteryPercent > 18
+      && racecraft.intent === "ATTACK" && thermalAssessment.severity !== "CRITICAL";
+    const energyMode = pushToFlag ? (car.currentLap === circuit.totalLaps ? "BOOST" : "ATTACK") : energyDecision.mode;
     const coolingMode: CoolingMode = thermalAssessment.severity === "CRITICAL"
       ? "MAX_COOLING"
       : thermalAssessment.severity === "WARNING" ? "LIFT_AND_COAST" : "NORMAL";
     return {
       ...car,
       energyMode,
-      energySystem: car.energySystem ? { ...car.energySystem, deploymentMode: energyDecision.mode, modeReason: energyDecision.reason } : car.energySystem,
+      energySystem: car.energySystem ? { ...car.energySystem, deploymentMode: energyMode, modeReason: pushToFlag ? "Closing laps · attack" : energyDecision.reason } : car.energySystem,
       coolingMode: fullAiControl ? coolingMode : car.coolingMode,
       paceMode: fullAiControl ? racecraft.recommendedPaceMode : car.paceMode,
       aiDecision: fullAiControl ? {
@@ -2522,6 +2545,12 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
       profile: energyProfileForTeam(car.teamId),
       deltaTimeSeconds: FIXED_STEP_SECONDS,
     }).state;
+    if (car.dynamics?.issue === "ERS recovery") {
+      const previousCharge = car.energySystem?.stateOfCharge ?? car.batteryPercent / 100;
+      const lost = Math.max(0, energySystem.stateOfCharge - previousCharge) * car.dynamics.severity;
+      energySystem = { ...energySystem, stateOfCharge: energySystem.stateOfCharge - lost,
+        storedEnergyMJ: energySystem.storedEnergyMJ - lost * ENERGY_SYSTEM_CONFIG.batteryCapacityMJ };
+    }
     const energyTactics = energyTacticsFor(car, energySystem, incidentUpdate.raceControl, localWater);
     const tacticalCar: RaceCarState = {
       ...car,
@@ -2992,7 +3021,7 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
       localWater,
       airTemperature: weather.airTemperature,
       pitStopped: stoppedInBox,
-      coolingMode: tacticalCar.coolingMode ?? "NORMAL",
+      coolingMode: tacticalCar.dynamics?.management === "Cool" ? "MAX_COOLING" : tacticalCar.coolingMode ?? "NORMAL",
     }, FIXED_STEP_SECONDS);
     brakeTemperature = averageCornerTemperature(brakeTemperatures);
     powerUnitStress = advanceThermalStress(powerUnitStress, powerUnitTemperature, THERMAL_THRESHOLDS.powerUnit.warning, THERMAL_THRESHOLDS.powerUnit.critical, FIXED_STEP_SECONDS);
@@ -3019,7 +3048,7 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
     thermalDeratePercent = thermalAssessment.deratePercent;
     thermalRiskPercent = thermalAssessment.reliabilityRiskPercent;
     const wetTyreDryPenalty = tyreCompound === "INTERMEDIATE" || tyreCompound === "WET" ? 1 + (1 - localWater) * 1.5 : 1;
-    tyreLife = Math.max(0, tyreLife - distanceDelta * 0.00054 * PACE_WEAR[car.paceMode] * TYRE_WEAR[car.tyreMode] * COMPOUND_WEAR[tyreCompound] * wetTyreDryPenalty);
+    tyreLife = Math.max(0, tyreLife - distanceDelta * 0.00054 * (1.044 - character(car).preservation * 0.08) * PACE_WEAR[car.paceMode] * TYRE_WEAR[car.tyreMode] * COMPOUND_WEAR[tyreCompound] * wetTyreDryPenalty);
     tyreAgeLaps += distanceDelta / circuit.lengthMeters;
     tyreSets = tyreSets.map((set) => set.id === activeTyreSetId ? { ...set, condition: tyreLife, lapsUsed: tyreAgeLaps } : set);
     const fuelRemainingKg = Math.max(0, car.fuelRemainingKg - distanceDelta * 0.00032 * PACE_FUEL[car.paceMode] * COOLING_FUEL[tacticalCar.coolingMode ?? "NORMAL"]);
@@ -3157,7 +3186,9 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
       safetyCarGapToTargetMeters: safetyQueueEntry ? safetyQueueEntry.targetTotalDistance - totalDistance : null,
       fuelRemainingKg,
       finished,
-      finishTime: finished && incidentStatus !== "RETIRED" ? elapsedTime : null,
+      finishTime: finished && incidentStatus !== "RETIRED"
+        ? elapsedTime - FIXED_STEP_SECONDS * clamp((totalDistance - raceDistance) / Math.max(0.001, distanceDelta), 0, 1)
+        : null,
       retiredReason,
     });
     return positioned;
@@ -3175,6 +3206,7 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
       .filter((entry) => entry.active === true && !entry.completed)
       .map((entry) => entry.carId),
   );
+  const battleFinishRadio: RadioMessage[] = [];
   const timedCars = controlledCars.map((car) => {
     const previous = snapshot.cars.find((candidate) => candidate.carId === car.carId);
     if (!previous || previous.finished) return car;
@@ -3188,6 +3220,15 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
     return withTimingData(previous, corrected, elapsedTime);
   });
   const rankedCars = rankCars(timedCars, incidentUpdate.raceControl);
+  for (const car of rankedCars) {
+    if (car.teamId === snapshot.playerTeamId && car.finishTime !== null && !snapshot.cars.find(prev => prev.carId === car.carId)?.finished) {
+      const place = car.racePosition;
+      const message = place === 1 ? (car.dynamics?.wins ? "Yes! Another win! That last lap took everything." : "We did it! Our first win this season!")
+        : place <= 3 ? (car.dynamics?.podiums ? "Back on the podium! What a finish." : "First podium of the season! That's for the whole garage.")
+          : `Flag. P${place} on the road. ${place < car.gridPosition ? "We fought our way back today." : "Let's go through the stints together."}`;
+      battleFinishRadio.push({ id: `${tick}-${car.carId}-flag`, source: "DRIVER", priority: "NORMAL", message, elapsedTime, carId: car.carId });
+    }
+  }
   const battleEvents: RaceEvent[] = [];
   const battleRadio: RadioMessage[] = [];
   const cars = rankedCars.map((car) => {
@@ -3211,7 +3252,8 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
       if (elapsedTime - lastPassAgainstOpponent < 12) return { ...car, pendingOvertake: null };
       const attacker = DRIVER_BY_ID.get(car.driverId)?.shortName ?? car.driverId;
       const defender = DRIVER_BY_ID.get(opponent.driverId)?.shortName ?? opponent.driverId;
-      const message = `${attacker} passed ${defender} for P${car.racePosition}`;
+      const style = pending.positionsGained > 1 ? "Double pass" : car.dynamics?.move;
+      const message = `${attacker} passed ${defender} for P${car.racePosition}${style ? " · " + style : ""}`;
       battleEvents.push({ id: `${tick}-${car.carId}-pass`, elapsedTime, type: "BATTLE", message, carId: car.carId });
       if (car.teamId === snapshot.playerTeamId) {
         battleRadio.push({ id: `${tick}-${car.carId}-pass-driver`, elapsedTime, carId: car.carId, source: "DRIVER", message: `Clear of ${defender}. That’s P${car.racePosition}. How much room have I got behind?`, priority: "NORMAL" });
@@ -3219,6 +3261,7 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
       }
       return {
         ...car,
+        dynamics: { ...car.dynamics ?? initialDynamics(), momentum: 1 + (car.dynamics?.momentum ?? 0) },
         overtakes: previous.overtakes + pending.positionsGained,
         lastOvertakeAt: elapsedTime,
         overtakeOpponentTimes: { ...(previous.overtakeOpponentTimes ?? {}), [opponent.carId]: elapsedTime },
@@ -3243,6 +3286,16 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
       pendingOvertake: { opponentCarId: previousOpponent.carId, detectedAt: elapsedTime, positionsGained: 1 },
     };
   });
+  for (const pass of battleEvents) {
+    const attacker = cars.find(car => car.carId === pass.carId);
+    const rivalId = snapshot.cars.find(car => car.carId === pass.carId)?.pendingOvertake?.opponentCarId;
+    const index = cars.findIndex(car => car.carId === rivalId);
+    if (!attacker || index < 0) continue;
+    const beaten = cars[index];
+    const mind = beaten.dynamics ?? initialDynamics();
+    cars[index] = { ...beaten, dynamics: { ...mind, momentum: mind.momentum - 0.8, rival: attacker.carId,
+      heat: Math.min(1, (mind.rival === attacker.carId ? mind.heat : 0) + 0.35) } };
+  }
   const thermalEvents: RaceEvent[] = [];
   const thermalRadio: RadioMessage[] = [];
   for (const car of cars) {
@@ -3355,6 +3408,12 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
     const abortedSwap = !originalLead || !releasedCar || originalLead.finished || releasedCar.finished || originalLead.pitStatus !== "TRACK" || releasedCar.pitStatus !== "TRACK";
     if (completedSwap || abortedSwap) {
       const message = completedSwap ? "TEAM ORDER COMPLETE · CARS SWAPPED" : "TEAM ORDER CANCELLED · WINDOW CLOSED";
+      if (completedSwap && originalLead) {
+        const mind = originalLead.dynamics ?? initialDynamics();
+        const index = cars.indexOf(originalLead);
+        cars[index] = { ...originalLead, dynamics: { ...mind, orders: mind.orders + 1, trust: Math.max(0, mind.trust - 38),
+          rival: releasedCar!.carId, heat: Math.min(1, mind.heat + 0.25), momentum: -1.5 } };
+      }
       teamOrderEvents.push({ id: `${tick}-team-order`, elapsedTime, type: "BATTLE", message, carId: releasedCar?.carId ?? null });
       teamOrderRadio.push({ id: `${tick}-team-order-radio`, elapsedTime, carId: null, source: "ENGINEER", message, priority: "NORMAL" });
       teamOrder = { type: "NONE", issuedAt: elapsedTime, leadCarId: null, trailingCarId: null };
@@ -3423,7 +3482,7 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
     investigations: stewarding.investigations,
     penalties: stewarding.penalties,
     events: [...stewarding.events, ...sportingEvents, ...damageEvents, ...teamOrderEvents, ...pitEvents, ...thermalEvents, ...battleEvents, ...driverMomentEvents, ...vscEvents, ...incidentUpdate.events].slice(0, 24),
-    radioMessages: [...stewarding.radioMessages, ...sportingRadio, ...damageRadio, ...teamOrderRadio, ...pitRadio, ...energyRadio, ...thermalRadio, ...weatherStrategyRadio, ...weatherTransitionRadio, ...battleRadio, ...operationalRadio, ...vscRadio, ...incidentUpdate.radioMessages].slice(0, 30),
+    radioMessages: [...battleFinishRadio, ...stewarding.radioMessages, ...sportingRadio, ...damageRadio, ...teamOrderRadio, ...pitRadio, ...energyRadio, ...thermalRadio, ...weatherStrategyRadio, ...weatherTransitionRadio, ...battleRadio, ...operationalRadio, ...vscRadio, ...incidentUpdate.radioMessages].slice(0, 30),
     cars,
     checksum: checksumFor(tick, cars, weather, {
       raceControl: incidentUpdate.raceControl,
@@ -3438,6 +3497,27 @@ export function stepSnapshot(snapshot: RaceSnapshot): RaceSnapshot {
       pitLaneOpen: incidentUpdate.pitLaneOpen,
     }),
   };
+}
+
+export function respondToDecision(snapshot: RaceSnapshot, carId: string, opened: number, action: ResponseAction): RaceSnapshot {
+  const decision = snapshot.decision;
+  if (!decision || decision.opened !== opened || decision.carId !== carId || snapshot.tick >= decision.expires
+    || !canReceiveCarCommand(snapshot, carId)) return snapshot;
+  const car = snapshot.cars.find(entry => entry.carId === carId)!;
+  if (car.pitStatus !== "TRACK" || car.scheduledPitCompound) return snapshot;
+  if (action === "Stay out") return clearDecision(snapshot);
+  if (action === "Retire" || action === "Race" || action === "Limit power" || action === "Cool") {
+    if (decision.reason !== "Mechanical alert" || !car.dynamics?.issue) return snapshot;
+    if (!canManage(car.dynamics.issue) && (action === "Cool" || action === "Limit power")) return snapshot;
+    return clearDecision({ ...snapshot, cars: snapshot.cars.map(entry => {
+      if (entry.carId !== carId || !entry.dynamics) return entry;
+      if (action === "Retire") return { ...entry, incidentStatus: "RETIRED", retiredReason: "PRECAUTIONARY · " + entry.dynamics.issue,
+        currentSpeed: 0, finished: true, finishTime: null };
+      return { ...entry, dynamics: { ...entry.dynamics, management: action } };
+    }) });
+  }
+  if (!snapshot.pitLaneOpen || !pitOptions(snapshot, car).some(option => option.compound === action)) return snapshot;
+  return setCarPit(snapshot, carId, action);
 }
 
 export function setCarPace(snapshot: RaceSnapshot, carId: string, mode: PaceMode): RaceSnapshot {
@@ -3457,6 +3537,13 @@ export function setTeamOrder(snapshot: RaceSnapshot, order: TeamOrderType): Race
   if (order !== "NONE" && activeTeamCars.length < 2) return snapshot;
   const lead = activeTeamCars[0] ?? null;
   const trailing = activeTeamCars[1] ?? null;
+  const asked = order === "SWAP_CARS" ? lead : order === "HOLD_POSITION" ? trailing : null;
+  if (asked && orderRefused(asked)) {
+    if (snapshot.radioMessages.some(message => message.id === `${snapshot.tick}-${asked.carId}-refusal`)) return snapshot;
+    const message = "I've already given up a position for the team. I'm racing this time.";
+    const radio: RadioMessage = { id: `${snapshot.tick}-${asked.carId}-refusal`, carId: asked.carId, source: "DRIVER", elapsedTime: snapshot.elapsedTime, priority: "WARNING", message };
+    return { ...snapshot, radioMessages: [radio, ...snapshot.radioMessages].slice(0, 30) };
+  }
   const label = order === "HOLD_POSITION" ? "HOLD POSITION" : order === "SWAP_CARS" ? "SWAP CARS" : "RACE FREELY";
   const radioMessages: RadioMessage[] = activeTeamCars.flatMap((car, index) => ([
     { id: `${snapshot.tick}-${car.carId}-team-order`, elapsedTime: snapshot.elapsedTime, carId: car.carId, source: "ENGINEER" as const, message: label, priority: order === "SWAP_CARS" ? "WARNING" as const : "NORMAL" as const },
@@ -3550,7 +3637,7 @@ export function setCarPit(snapshot: RaceSnapshot, carId: string, compound: TyreC
   const updated = cars.find((car) => car.carId === carId);
   const scheduled = updated?.scheduledPitCompound === compound;
   return {
-    ...snapshot,
+    ...(scheduled && snapshot.decision?.carId === carId ? clearDecision(snapshot) : snapshot),
     cars,
     radioMessages: appendRadio(snapshot, carId, scheduled ? `Box this lap. Fit ${compound}.` : `No usable ${compound} set available. Stay out.`, scheduled ? "WARNING" : "URGENT", scheduled ? "box" : "no-tyres"),
   };

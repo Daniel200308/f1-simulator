@@ -114,8 +114,30 @@ describe("versioned game saves", () => {
 
     expect(migrateGameSave(save)).toBe(save);
     expect(save).toEqual(original);
-    expect(() => migrateGameSave({ ...save, schemaVersion: 2 })).toThrow(UnsupportedGameSaveVersionError);
+    expect(() => migrateGameSave({ ...save, schemaVersion: GAME_SAVE_SCHEMA_VERSION + 1 })).toThrow(UnsupportedGameSaveVersionError);
     expect(() => migrateGameSave({ ...save, schemaVersion: 0 })).toThrow(/Unsupported game save schema version: 0/);
+  });
+
+  it("upgrades a mid-stint v1 save without replaying a pit service", () => {
+    const old = { ...representativeSave(), schemaVersion: 1 };
+    for (const car of old.raceSnapshot.cars) delete car.dynamics;
+    const restored = parseGameSave(JSON.stringify(old));
+    const car = restored.raceSnapshot.cars[0];
+    expect(car.dynamics).toMatchObject({ trust: 75, lastService: car.pitStops, lapSample: car.currentLap });
+    expect(restored.schemaVersion).toBe(2);
+  });
+
+  it("checks race memory, season history and active prompts", () => {
+    const save = representativeSave();
+    const race = save.raceSnapshot;
+    const player = race.cars.find(car => car.teamId === race.playerTeamId)!;
+    race.decision = { carId: player.carId, reason: "Rival boxed", opened: 0, expires: 120 };
+    expect(parseGameSave(stringifyGameSave(save))).toEqual(save);
+    race.decision.expires = 1000;
+    player.dynamics!.severity = 9;
+    const bad = { ...save, championshipState: { ...createChampionship(), history: { ghost: { trust: -1 } } } };
+    const paths = gameSaveValidationIssues(bad).map(issue => issue.path).join(" ");
+    for (const field of ["decision", "dynamics.severity", "history.ghost.trust"]) expect(paths).toContain(field);
   });
 
   it("removes the retired brake-balance field from legacy saves", () => {

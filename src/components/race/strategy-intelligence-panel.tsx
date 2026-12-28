@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ArrowRight, CloudRain, Compass, Pause, Play, Route, X } from "lucide-react";
+import { RaceIntel } from "./race-intelligence";
+import { Radar, ArrowRight, CloudRain, Compass, Pause, Play, Route, X } from "lucide-react";
 
 import type { RaceCarState, RaceSnapshot, TyreCompound } from "@/domain/race";
 import { DRIVER_BY_ID, playerCarIdsFor, TEAM_BY_ID } from "@/fixtures/grid";
@@ -31,6 +32,7 @@ const pages = [
   { label: "Decision", icon: Compass },
   { label: "Tyre plans", icon: Route },
   { label: "Weather", icon: CloudRain },
+  { label: "Intel", icon: Radar },
 ] as const;
 
 const percent = (value: number) => Math.round(value * 100) + "%";
@@ -265,6 +267,7 @@ export function StrategyIntelligencePanel({
             </article>)}
             <p className={styles.hint}>{pending ? "A pit call is pending. Cancel it before changing targets." : "Plans update with tyre wear. Applying a plan pins its pit targets to your controls. Call each stop manually."}</p>
           </>}
+          {page === "Intel" && <RaceIntel snapshot={snapshot} car={car} />}
           {page === "Weather" && <RaceOutlook forecast={forecast} snapshot={snapshot} car={car} advice={crossover.reason} />}
         </div>
         <footer><span>{driver?.name} · {paused ? "Paused" : "Live"} · {condition(snapshot.weather.condition)}</span>

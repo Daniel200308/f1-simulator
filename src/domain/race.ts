@@ -1,3 +1,4 @@
+import type { DriverDynamics, RaceDecision } from "./race-dynamics";
 import type { EnergyMode, EnergySystemState } from "@/domain/energy";
 
 export type RaceStatus = "READY" | "RUNNING" | "PAUSED" | "FINISHED";
@@ -12,7 +13,7 @@ export type RacingLineMode = "GRID" | "RACING" | "ATTACK" | "DEFEND";
 export type TyreCompound = "SOFT" | "MEDIUM" | "HARD" | "INTERMEDIATE" | "WET";
 export type TyreSetStatus = "AVAILABLE" | "FITTED" | "RESERVED" | "USED";
 export type WeekendTyreSetStatus = "NEW" | "USED" | "FITTED" | "RESERVED" | "UNAVAILABLE";
-export type PitStopIssue = "NONE" | "SLOW_RELEASE" | "WHEEL_GUN" | "DOUBLE_STACK";
+export type PitStopIssue = "NONE" | "SLOW_RELEASE" | "WHEEL_GUN" | "DOUBLE_STACK" | "WHEEL_NUT" | "LATE_TYRES" | "WING_CHANGE";
 export type StrategyIntent = "HOLD" | "EXTEND" | "UNDERCUT" | "OVERCUT" | "WEATHER" | "CHEAP_STOP" | "TYRE_LIMIT";
 export interface AiDecisionTrace {
   intent: string;
@@ -383,6 +384,7 @@ export interface PendingOvertake {
 }
 
 export interface RaceCarState {
+  dynamics?: DriverDynamics;
   carId: string;
   teamId: string;
   driverId: string;
@@ -547,6 +549,8 @@ export interface RaceCarState {
 }
 
 export interface RaceSnapshot {
+  decision?: RaceDecision | null;
+  nextDecisionTick?: number;
   seed: number;
   /** Registry key for every distance, timing and rendering calculation. */
   circuitId: string;

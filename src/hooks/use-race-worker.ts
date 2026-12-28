@@ -1,5 +1,7 @@
 "use client";
 
+import type { ResponseAction } from "@/simulation/pitwall-decisions";
+import type { SeasonHistory } from "@/domain/race-dynamics";
 import { useCallback, useEffect, useRef } from "react";
 
 import { DEFAULT_SIMULATION_SPEED } from "@/domain/race";
@@ -54,6 +56,7 @@ export function useRaceWorker() {
   const send = useCallback((command: WorkerCommand) => workerRef.current?.postMessage(command), []);
 
   return {
+    respond: (carId: string, opened: number, action: ResponseAction) => send({ type: "RESPOND", carId, opened, action }),
     play: () => send({ type: "PLAY" }),
     pause: () => send({ type: "PAUSE" }),
     setAutoPause: (enabled: boolean) => send({ type: "SET_AUTO_PAUSE", enabled }),
@@ -69,6 +72,6 @@ export function useRaceWorker() {
     stayOut: (carId: string) => send({ type: "CANCEL_PIT", carId }),
     setStartingTyre: (carId: string, compound: TyreCompound, tyreSetId?: string) => send({ type: "SET_START_TYRE", carId, compound, tyreSetId }),
     loadSnapshot: (snapshot: RaceSnapshot, speed: SimulationSpeed = DEFAULT_SIMULATION_SPEED, paused = true) => send({ type: "LOAD_SNAPSHOT", snapshot, speed, paused }),
-    reset: (seed = DEFAULT_SEED, gridOrder?: readonly string[], weekendTyreUsage?: WeekendTyreUsage, setupPerformanceByCar?: Readonly<Record<string, number>>, playerTeamId = DEFAULT_PLAYER_TEAM_ID, weekendTyreInventory?: WeekendTyreInventory, circuitId?: string, reliabilityByCar?: Readonly<Record<string, RaceReliabilityInput>>) => send({ type: "RESET", seed, circuitId, playerTeamId, gridOrder, weekendTyreUsage, weekendTyreInventory, setupPerformanceByCar, reliabilityByCar }),
+    reset: (seed = DEFAULT_SEED, gridOrder?: readonly string[], weekendTyreUsage?: WeekendTyreUsage, setupPerformanceByCar?: Readonly<Record<string, number>>, playerTeamId = DEFAULT_PLAYER_TEAM_ID, weekendTyreInventory?: WeekendTyreInventory, circuitId?: string, reliabilityByCar?: Readonly<Record<string, RaceReliabilityInput>>, history?: SeasonHistory) => send({ type: "RESET", history, seed, circuitId, playerTeamId, gridOrder, weekendTyreUsage, weekendTyreInventory, setupPerformanceByCar, reliabilityByCar }),
   };
 }

@@ -1,3 +1,4 @@
+import { character } from "./driver-character";
 import type { BattleStatus, EnergyMode, PaceMode, RaceCarState, RaceControlStatus, RacingLineMode, WeatherState } from "@/domain/race";
 import { circuitById, normalizeLapDistance } from "@/simulation/track";
 
@@ -86,8 +87,15 @@ function calculateActiveRacecraftDecision(context: RacecraftContext, field: read
     ? clamp((gapAhead * Math.max(40, car.currentSpeed) / closingRateKph), 0, 99)
     : null;
   const deploymentWindow = segment.kind === "STRAIGHT" || segment.kind === "FAST";
+  const traits = character(car);
+  const state = car.dynamics;
+  const frustration = state?.mood === "FURIOUS" || state?.mood === "FRUSTRATED";
+  const defence = behind && state && (state.rival === behind.carId
+    || (state.points > 0 && Math.abs(state.points - (behind.dynamics?.points ?? 0)) <= 8));
+  const closingLaps = car.currentLap > circuit.totalLaps - 5;
+  const finalAttack = closingLaps && green && ahead && gapAhead < 1.7 && car.tyreLife > 9 && car.batteryPercent > 12;
   const overtakeProbability = !green || !ahead ? 0 : clamp(
-    0.1
+    0.1 + (traits.aggression - 0.5) * 0.15 + (frustration ? 0.08 : 0)
       + (1.35 - Math.min(1.35, gapAhead)) * 0.42
       + Math.max(-10, Math.min(25, closingRateKph)) * 0.012
       + (car.batteryPercent - 20) * 0.004
@@ -98,7 +106,7 @@ function calculateActiveRacecraftDecision(context: RacecraftContext, field: read
     0.97,
   );
   const defenceProbability = !green || !behind ? 0 : clamp(
-    0.08
+    0.08 + (traits.defence - 0.5) * 0.15 + (defence ? 0.11 : 0)
       + (1.25 - Math.min(1.25, gapBehind)) * 0.43
       + Math.max(-8, Math.min(24, rearClosingRateKph)) * 0.012
       + (behind.batteryPercent - car.batteryPercent) * 0.003
@@ -149,6 +157,8 @@ function calculateActiveRacecraftDecision(context: RacecraftContext, field: read
   if (!green || thermalProtection || car.batteryPercent < 18) intent = "HARVEST";
   // A zone with the rival in range outranks the generic probability test: this
   // is the one place on the lap where a pass is genuinely available.
+  else if (state?.response === "Shield" && behind && gapBehind < 1.5) intent = "DEFEND";
+  else if (finalAttack) intent = "ATTACK";
   else if (wingAttackWindow && car.batteryPercent >= 24) intent = "ATTACK";
   else if (ahead && gapAhead <= 1.25 && overtakeProbability >= Math.max(0.38, defenceProbability + 0.05)) intent = "ATTACK";
   else if (tyreLeverage && car.batteryPercent >= 30) intent = "ATTACK";

@@ -109,12 +109,24 @@ function deterministicExecution(context: PitOperationsContext, car: RaceCarState
   const noise = signedNoise(context.seed, 7_000 + carIndex, stopNumber);
   const doubleStackConflict = hasDoubleStackConflict(context, car);
   const crewOffset = TEAM_CREW_OFFSET_SECONDS[car.teamId] ?? 0.14;
-  const serviceSeconds = F1_2025_FASTEST_STOP_MEAN_SECONDS + crewOffset + Math.abs(noise) * 0.24;
+  const serviceSeconds = noise < -0.91 ? 1.91 + crewOffset * 0.5 : F1_2025_FASTEST_STOP_MEAN_SECONDS + crewOffset + Math.abs(noise) * 0.24;
+  // A stop reserved on the grid has a prepared crew. For live calls measure
+  // notice to pit entry, independent of where this team's garage sits.
+  const calledAt = car.dynamics?.pitCallAt;
+  const lateCall = calledAt != null && calledAt > 0 && context.elapsedTime - car.pitLaneTimer - calledAt < 5;
+  const changeWing = car.dynamics?.issue === "Front wing";
+  const wingDelay = changeWing ? 7 + signedNoise(context.seed, 7500 + carIndex, stopNumber) * 2 : 0;
   let issue: PitStopIssue = "NONE";
   let issueDelay = 0;
   if (doubleStackConflict) {
     issue = "DOUBLE_STACK";
     issueDelay = 1.6 + Math.abs(signedNoise(context.seed, 7_100 + carIndex, stopNumber)) * 1.2;
+  } else if (lateCall) {
+    issue = "LATE_TYRES";
+    issueDelay = 3 + Math.abs(noise) * 5;
+  } else if (noise > 0.985 - crewOffset * 0.03) {
+    issue = "WHEEL_NUT";
+    issueDelay = 2 + Math.abs(signedNoise(context.seed, 7400 + carIndex, stopNumber)) * 4;
   } else if (noise > 0.94) {
     issue = "WHEEL_GUN";
     issueDelay = 2.1 + Math.abs(signedNoise(context.seed, 7_200 + carIndex, stopNumber)) * 1.8;
@@ -125,7 +137,8 @@ function deterministicExecution(context: PitOperationsContext, car: RaceCarState
   const risk = trafficRisk(context, car);
   const releaseDelaySeconds = issue === "SLOW_RELEASE" ? issueDelay : risk === "HIGH" ? 0.42 : risk === "MEDIUM" ? 0.16 : 0;
   const queueDelaySeconds = issue === "DOUBLE_STACK" ? issueDelay : 0;
-  const serviceIssueDelay = issue === "WHEEL_GUN" ? issueDelay : 0;
+  const serviceIssueDelay = wingDelay + (["WHEEL_GUN", "WHEEL_NUT", "LATE_TYRES"].includes(issue) ? issueDelay : 0);
+  if (changeWing && issue === "NONE") issue = "WING_CHANGE";
   const tyreServiceSeconds = serviceSeconds + serviceIssueDelay;
   return {
     carId: car.carId,

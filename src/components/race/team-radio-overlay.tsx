@@ -23,7 +23,7 @@ export function TeamRadioOverlay() {
         const car = snapshot?.cars.find((candidate) => candidate.carId === id);
         const standby = car?.finished ? "Channel closed" : "Listening";
         return <article key={id} data-priority={message?.priority}>
-          <div><b>{driver?.shortName}</b><span>{driver?.name}</span>
+          <div><b>{driver?.shortName}</b><span title={driver?.name}>{car?.finished ? "OFF AIR" : car?.dynamics?.issue || car?.dynamics?.mood || driver?.name}</span>
             <time>{message ? messageClock(message.elapsedTime) : "—"}</time></div>
           <p data-quiet={!message}>{message?.message ?? standby}</p>
         </article>;

@@ -93,7 +93,7 @@
   .heading,.panel nav,.switcher,.panel button { gap:4px; }
   .panel button { padding-inline:8px; font-size:12px; }
   .panel nav span,.choices small,.panel nav svg { display:none; }
-  .panel nav button { flex:1; }
+  .panel nav button { flex:1; padding-inline:2px; font-size:12px; white-space:nowrap; }
   .stats { grid-template-columns:1fr 1fr; }
   .next { grid-template-columns:1fr; }
   .stats > span { padding:9px; }

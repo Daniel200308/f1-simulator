@@ -1,3 +1,5 @@
+import { MOODS, MOVES, MANAGEMENT, FAULTS, DECISIONS, RESPONSES } from "@/domain/race-dynamics";
+import { initialDynamics } from "./driver-character";
 import type {
   RaceCarState,
   RaceSnapshot,
@@ -12,14 +14,14 @@ import type { ChampionshipState } from "@/simulation/championship";
 import { RELIABILITY_COMPONENTS, type ReliabilityState } from "@/simulation/reliability";
 
 /** Increment this only when the persisted contract changes incompatibly. */
-export const GAME_SAVE_SCHEMA_VERSION = 1 as const;
+export const GAME_SAVE_SCHEMA_VERSION = 2 as const;
 export const CURRENT_GAME_SAVE_SCHEMA_VERSION = GAME_SAVE_SCHEMA_VERSION;
 
 /** Defensive limits for data that may eventually come from files or storage. */
 export const MAX_GAME_SAVE_CHARACTERS = 8 * 1024 * 1024;
 const MAX_JSON_DEPTH = 64;
 
-export interface GameSaveV1 {
+export interface GameSaveV2 {
   schemaVersion: typeof GAME_SAVE_SCHEMA_VERSION;
   /** UTC ISO-8601 timestamp supplied by the caller; this module never reads the clock. */
   savedAt: string;
@@ -29,7 +31,9 @@ export interface GameSaveV1 {
   reliabilityState?: ReliabilityState;
 }
 
-export type GameSave = GameSaveV1;
+export type GameSave = GameSaveV2;
+/** @deprecated Use GameSave. Retained for existing consumers. */
+export type GameSaveV1 = GameSaveV2;
 
 export interface CreateGameSaveInput {
   savedAt: string;
@@ -94,7 +98,7 @@ const ACTIVE_AERO_MODES = ["CORNER", "STRAIGHT", "PARTIAL"] as const;
 const BATTLE_STATUSES = ["CLEAR", "ATTACKING", "DEFENDING", "SIDE_BY_SIDE"] as const;
 const RACING_LINE_MODES = ["GRID", "RACING", "ATTACK", "DEFEND"] as const;
 const PIT_STATUSES = ["TRACK", "PIT_ENTRY", "PIT_LANE", "PIT_STOP", "PIT_EXIT"] as const;
-const PIT_STOP_ISSUES = ["NONE", "SLOW_RELEASE", "WHEEL_GUN", "DOUBLE_STACK"] as const;
+const PIT_STOP_ISSUES = ["NONE", "SLOW_RELEASE", "WHEEL_GUN", "DOUBLE_STACK", "WHEEL_NUT", "LATE_TYRES", "WING_CHANGE"] as const;
 const STRATEGY_INTENTS = ["HOLD", "EXTEND", "UNDERCUT", "OVERCUT", "WEATHER", "CHEAP_STOP", "TYRE_LIMIT"] as const;
 const INCIDENT_STATUSES = ["RUNNING", "SPUN", "DAMAGED", "RETIRED"] as const;
 const DAMAGE_SCENARIOS = ["CONTINUE_SLOW", "STOP_AND_REJOIN", "STOP_AND_RETIRE", "PIT_AND_RETIRE"] as const;
@@ -349,6 +353,33 @@ function validateEnergySystem(value: unknown, path: string, issues: MutableIssue
   expectString(energy.modeReason, `${path}.modeReason`, issues, true);
 }
 
+function validateHistory(value: unknown, path: string, issues: MutableIssues, live = false) {
+  const state = expectRecord(value, path, issues);
+  if (!state) return;
+  expectNumber(state.trust, path + ".trust", issues, { minimum: 0, maximum: 100 });
+  expectNumber(state.heat, path + ".heat", issues, { minimum: 0, maximum: 1 });
+  expectNullableString(state.rival, path + ".rival", issues);
+  for (const key of ["orders", "points", "wins", "podiums"]) {
+    expectNumber(state[key], path + "." + key, issues, { minimum: 0, integer: true });
+  }
+  if (!live) return;
+  expectEnum(state.mood, MOODS, path + ".mood", issues);
+  expectEnum(state.response, RESPONSES, path + ".response", issues);
+  expectEnum(state.management, MANAGEMENT, path + ".management", issues);
+  if (state.issue !== null) expectEnum(state.issue, FAULTS, path + ".issue", issues);
+  if (state.move !== null) expectEnum(state.move, MOVES, path + ".move", issues);
+  if ("alertedSeverity" in state) expectNumber(state.alertedSeverity, path + ".alertedSeverity", issues, { minimum: 0, maximum: 1 });
+  expectNumber(state.severity, path + ".severity", issues, { minimum: 0, maximum: 1 });
+  expectNullableString(state.opponent, path + ".opponent", issues);
+  for (const key of ["previousLap", "previousTime", "pitCallAt"]) {
+    expectNullableNumber(state[key], path + "." + key, issues, { minimum: 0 });
+  }
+  for (const key of ["blocked", "nextAttempt", "responseUntil", "moveUntil", "lastService", "lapSample"]) {
+    expectNumber(state[key], path + "." + key, issues, { minimum: 0 });
+  }
+  for (const key of ["momentum", "lastCall"]) expectNumber(state[key], path + "." + key, issues);
+}
+
 function validateRaceCar(value: unknown, path: string, issues: MutableIssues): RaceCarState | null {
   const car = expectRecord(value, path, issues);
   if (!car) return null;
@@ -367,6 +398,7 @@ function validateRaceCar(value: unknown, path: string, issues: MutableIssues): R
   expectEnum(car.activeAeroMode, ACTIVE_AERO_MODES, `${path}.activeAeroMode`, issues);
   expectEnum(car.battleStatus, BATTLE_STATUSES, `${path}.battleStatus`, issues);
   expectEnum(car.pitStatus, PIT_STATUSES, `${path}.pitStatus`, issues);
+  if ("dynamics" in car) validateHistory(car.dynamics, path + ".dynamics", issues, true);
   expectEnum(car.pitStopIssue, PIT_STOP_ISSUES, `${path}.pitStopIssue`, issues);
   expectEnum(car.strategyIntent, STRATEGY_INTENTS, `${path}.strategyIntent`, issues);
   expectEnum(car.incidentStatus, INCIDENT_STATUSES, `${path}.incidentStatus`, issues);
@@ -497,6 +529,23 @@ function validateRaceSnapshot(value: unknown, path: string, issues: MutableIssue
   const cars = expectArray(snapshot.cars, `${path}.cars`, issues);
   const validatedCars = cars?.map((car, index) => validateRaceCar(car, `${path}.cars[${index}]`, issues)).filter((car): car is RaceCarState => car !== null) ?? [];
   if (cars?.length === 0) addIssue(issues, `${path}.cars`, "must contain at least one car");
+  if ("nextDecisionTick" in snapshot) expectNumber(snapshot.nextDecisionTick, path + ".nextDecisionTick", issues, { minimum: 0, integer: true });
+  if (snapshot.decision != null) {
+    const key = path + ".decision";
+    const decision = expectRecord(snapshot.decision, key, issues);
+    if (decision) {
+      if (!validatedCars.some(car => car.carId === decision.carId && car.teamId === snapshot.playerTeamId)) {
+        addIssue(issues, key + ".carId", "must be a player car");
+      }
+      expectEnum(decision.reason, DECISIONS, key + ".reason", issues);
+      if (expectNumber(decision.opened, key + ".opened", issues, { integer: true, minimum: 0 })
+        && expectNumber(decision.expires, key + ".expires", issues, { integer: true })
+        && typeof snapshot.tick === "number"
+        && (decision.expires !== decision.opened + 120 || decision.opened > snapshot.tick || decision.expires <= snapshot.tick)) {
+        addIssue(issues, key, "must be an active 12-second decision");
+      }
+    }
+  }
   const carIds = validatedCars.map((car) => car.carId);
   if (new Set(carIds).size !== carIds.length) addIssue(issues, `${path}.cars`, "contains duplicate carId values");
   validatedCars.forEach((car, index) => {
@@ -710,6 +759,10 @@ function validateWeekendState(value: unknown, path: string, issues: MutableIssue
 function validateChampionshipState(value: unknown, path: string, issues: MutableIssues): ChampionshipState | null {
   const championship = expectRecord(value, path, issues);
   if (!championship) return null;
+  if ("history" in championship) {
+    const history = expectRecord(championship.history, path + ".history", issues);
+    for (const [id, entry] of Object.entries(history ?? {})) validateHistory(entry, path + ".history." + id, issues);
+  }
   expectString(championship.id, `${path}.id`, issues);
   expectNumber(championship.nextRoundIndex, `${path}.nextRoundIndex`, issues, { integer: true, minimum: 0 });
   expectEnum(championship.status, CHAMPIONSHIP_STATUSES, `${path}.status`, issues);
@@ -884,10 +937,18 @@ export function migrateGameSave(value: unknown): unknown {
   }
 
   switch (save.schemaVersion) {
+    case 1: {
+      const race = save.raceSnapshot;
+      const raceSnapshot = isRecord(race) && Array.isArray(race.cars) ? {
+        ...race,
+        cars: race.cars.map(car => isRecord(car) ? {
+          ...car, dynamics: { ...initialDynamics(), lastService: car.pitStops, lapSample: car.currentLap },
+        } : car),
+      } : race;
+      return stripLegacyBrakeBalanceFields({ ...save, raceSnapshot, schemaVersion: GAME_SAVE_SCHEMA_VERSION });
+    }
     case GAME_SAVE_SCHEMA_VERSION:
       return stripLegacyBrakeBalanceFields(save);
-    // Future example:
-    // case 2: return migrateV2ToV3(save);
     default:
       throw new UnsupportedGameSaveVersionError(save.schemaVersion);
   }

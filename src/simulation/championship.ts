@@ -1,3 +1,4 @@
+import type { SeasonHistory } from "@/domain/race-dynamics";
 export const CHAMPIONSHIP_POINTS_BY_POSITION = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1] as const;
 
 export const DEFAULT_CHAMPIONSHIP_CIRCUIT_IDS = [
@@ -37,6 +38,7 @@ export interface ScheduledChampionshipRound {
 }
 
 export interface ChampionshipState {
+  readonly history?: SeasonHistory;
   readonly id: string;
   readonly schedule: readonly ScheduledChampionshipRound[];
   readonly roundResults: readonly ChampionshipRoundResult[];

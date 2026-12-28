@@ -10,6 +10,7 @@ import { sectorRainfallAt, summarizeWeatherSectors } from "@/simulation/weather"
 import type { RaceCarState, RaceSnapshot } from "@/domain/race";
 import { DEFAULT_PLAYER_TEAM_ID, DRIVER_BY_ID, DRIVERS, playerCarIdsFor, TEAM_BY_ID } from "@/fixtures/grid";
 import { RaceControlsPanel } from "@/components/race/race-controls-panel";
+import { ClosingBattle } from "./race-intelligence";
 import { TeamRadioOverlay } from "@/components/race/team-radio-overlay";
 import { createTrackViewport, distanceToCenterline, driverLabelOffsets, projectTrackPoint } from "@/components/race/track-viewport";
 import {
@@ -942,7 +943,7 @@ export function RaceMap({ startPhase, lightsOn, qualifyingState = null }: { star
   return (
     <div className="track-map" data-map-mode={isQualifying ? "QUALIFYING" : "RACE"} ref={hostRef}>
       <div className="track-map__hud track-map__hud--top">
-        <span>{isQualifying ? `${qualifyingLive?.session} LIVE CIRCUIT` : "LIVE CIRCUIT"}</span>
+        {isQualifying ? <span>{qualifyingLive?.session} LIVE CIRCUIT</span> : snapshot && <ClosingBattle snapshot={snapshot}/>}
         {!isQualifying && snapshot?.raceControl === "SAFETY_CAR" && (
           <strong className="track-map__sc-status" data-phase={snapshot.safetyCarPhase}>
             <i aria-hidden="true" />

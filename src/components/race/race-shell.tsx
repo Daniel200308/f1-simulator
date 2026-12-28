@@ -5,6 +5,8 @@ import { BrainCircuit, Flag, HardDrive, Settings2, Trophy } from "lucide-react";
 
 import { DEFAULT_SIMULATION_SPEED, type RaceSnapshot, type TyreCompound } from "@/domain/race";
 import { CarStatusPanel } from "@/components/race/car-status";
+import { PitwallChoice } from "./race-intelligence";
+import { seasonHistory } from "@/simulation/driver-character";
 import { ChampionshipHub } from "@/components/race/championship-hub";
 import { CommandDock, type CommandDockControls } from "@/components/race/command-dock";
 import { AiDebugOverlay } from "@/components/race/ai-debug-overlay";
@@ -289,14 +291,20 @@ export function RaceShell() {
     const roundResult = championshipResultFromSnapshot(snapshot, championship);
     if (!roundResult) return;
     recordedRaceKey.current = resultKey;
+    const winnerDistance = Math.max(1, ...snapshot.cars.map(car => car.totalDistance));
     const thermalStress = Math.min(1, snapshot.cars.reduce((sum, car) => sum + (car.thermalRiskPercent ?? 0), 0) / Math.max(1, snapshot.cars.length * 100));
     const timer = window.setTimeout(() => {
-      setChampionship((current) => recordRoundResult(current, roundResult));
+      setChampionship(current => {
+        const result = recordRoundResult(current, roundResult);
+        return { ...result, history: seasonHistory(snapshot, result) };
+      });
       setReliability((current) => applySeededWeekendWear(current, {
         seed: snapshot.seed,
         round: roundResult.roundNumber,
         distanceKm: circuitById(snapshot.circuitId).lengthMeters * circuitById(snapshot.circuitId).totalLaps / 1_000,
         thermalStress,
+        intensity: Math.max(0.25, snapshot.cars.filter(car => car.teamId === snapshot.playerTeamId)
+          .reduce((sum, car) => sum + Math.min(1, Math.max(0, car.totalDistance / winnerDistance)), 0) / 2),
       }).state);
     }, 0);
     return () => window.clearTimeout(timer);
@@ -386,7 +394,7 @@ export function RaceShell() {
     }]));
     if (penalty.penaltyPlaces > 0) setWeekend((current) => ({ ...current, gridOrder: raceGridOrder }));
     setReliability(penalty.state);
-    controls.reset(weekend.seed, raceGridOrder, weekend.tyreUsage, setupPerformanceByCar, selectedTeamId, weekend.tyreInventory, weekend.circuitId, reliabilityByCar);
+    controls.reset(weekend.seed, raceGridOrder, weekend.tyreUsage, setupPerformanceByCar, selectedTeamId, weekend.tyreInventory, weekend.circuitId, reliabilityByCar, championship.history);
     playerCarIds.forEach((carId) => controls.setStartingTyre(carId, entries[carId].selection.compound, entries[carId].selection.id));
     setStartPhase("LIGHTS");
     setLightsOn(1);
@@ -603,6 +611,8 @@ export function RaceShell() {
         </section>
       </div>
 
+      {startPhase === "RACING" && snapshot?.decision && !reportOpen && !saveManagerOpen && !championshipOpen && !preferencesOpen &&
+        <PitwallChoice key={snapshot.decision.opened} snapshot={snapshot} paused={paused} respond={controls.respond} />}
       {strategyCarId === selectedCar?.carId && selectedCarActive && snapshot && selectedCar && (
         <StrategyIntelligencePanel
           initialPage={strategyPage}

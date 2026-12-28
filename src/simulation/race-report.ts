@@ -74,6 +74,7 @@ export interface PlayerRaceReport {
   driverName: string;
   driverShortName: string;
   finishPosition: number;
+  flagRadio?: string;
   gridPosition: number;
   positionsGained: number;
   overtakes: number;
@@ -198,7 +199,7 @@ function classificationStatus(car: RaceSnapshot["cars"][number]): Classification
 }
 
 function pitIssue(value: string | null): value is PitStopIssue {
-  return value === "SLOW_RELEASE" || value === "WHEEL_GUN" || value === "DOUBLE_STACK";
+  return value === "SLOW_RELEASE" || value === "WHEEL_GUN" || value === "DOUBLE_STACK" || value === "WHEEL_NUT" || value === "LATE_TYRES" || value === "WING_CHANGE";
 }
 
 export function buildRaceReport(snapshot: RaceSnapshot, options: BuildRaceReportOptions = {}): RaceReport {
@@ -347,6 +348,8 @@ export function buildRaceReport(snapshot: RaceSnapshot, options: BuildRaceReport
       carId: car.carId,
       driverName: identity.driverName,
       driverShortName: identity.driverShortName,
+      flagRadio: snapshot.radioMessages.find(entry => entry.carId === car.carId && entry.id.endsWith("-flag"))?.message
+        ?? replayEvents.find(entry => entry.carId === car.carId && entry.kind === "RADIO" && entry.id.endsWith("-flag"))?.message.replace(/^DRIVER: /, ""),
       finishPosition: classified?.position ?? car.racePosition,
       gridPosition: car.gridPosition,
       positionsGained: classified?.positionsGained ?? car.gridPosition - car.racePosition,

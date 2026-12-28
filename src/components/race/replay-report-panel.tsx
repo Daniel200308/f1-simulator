@@ -93,6 +93,9 @@ export function ReplayReportPanel({
   if (!open) return null;
 
   const winner = report.classification[0];
+  const second = report.classification[1];
+  const photo = report.completed && second?.status === "FINISHED" && second.gapToWinnerSeconds < 0.2
+    && second.penaltySeconds === 0 && winner.penaltySeconds === 0;
 
   function closePanel() {
     onClose();
@@ -120,6 +123,7 @@ export function ReplayReportPanel({
               <div>
                 <span>{report.completed ? "RACE WINNER" : "CURRENT LEADER"}</span>
                 <strong>{winner?.driverName ?? "Classification pending"}</strong>
+                {photo && <small>PHOTO FINISH · {second.driverShortName} +{second.gapToWinnerSeconds.toFixed(3)}s</small>}
                 <small>{winner ? `${winner.teamName} · P${winner.position}${winner.onTrackPosition !== winner.position ? ` · P${winner.onTrackPosition} ON TRACK` : ""}${report.completed ? "" : " · PROVISIONAL"} · ${formatClock(report.elapsedTimeSeconds)}` : "No classified cars"}</small>
               </div>
               <div className={styles.fastestLap}>
@@ -205,6 +209,7 @@ export function ReplayReportPanel({
                       <article key={player.carId}>
                         <div className={styles.debriefDriver}><span>{player.driverShortName}</span><strong>P{player.finishPosition}</strong></div>
                         <div className={styles.debriefMetrics}><span>GRID <b>P{player.gridPosition}</b></span><span>GAIN <b>{player.positionsGained > 0 ? `+${player.positionsGained}` : player.positionsGained}</b></span><span>OVT <b>{player.overtakes}</b></span></div>
+                        {player.flagRadio && <p className={styles.flagRadio}>“{player.flagRadio}”</p>}
                         <div className={styles.tyreSequence}>{player.tyreStrategy.map((compound, index) => <span data-compound={compound} key={`${compound}-${index}`}>{compound.slice(0, 1)}</span>)}</div>
                         <footer><span><CircleGauge aria-hidden="true" size={13} />{player.strategyEvents.length} calls</span><span className={player.criticalThermalWarningCount > 0 ? styles.warning : undefined}><Thermometer aria-hidden="true" size={13} />{player.thermalWarnings.length} thermal</span></footer>
                       </article>

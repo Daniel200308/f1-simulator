@@ -519,3 +519,5 @@
 .stewards,
 .eventLog { background: color-mix(in srgb, var(--surface-raised) 56%, #000); }
 .replayStage { background: radial-gradient(circle at 50% 70%, var(--surface-glow), transparent 40%), repeating-linear-gradient(90deg, transparent 0 79px, rgba(211,209,233,.035) 80px), var(--surface-void); }
+
+.flagRadio { margin:4px 0; color:#f4d7ae; font-size:13px; line-height:1.4; }
